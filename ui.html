@@ -1,0 +1,913 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>声线工作台</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f5f5f0;
+      color: #1a302b;
+      font:
+        15px/1.6 -apple-system,
+        "PingFang SC",
+        sans-serif;
+      --g: #116852;
+      --line: #e0e6df;
+    }
+    main {
+      max-width: 1110px;
+      margin: auto;
+      padding: 0 28px 62px;
+    }
+    header,
+    .row,
+    .bar,
+    .result,
+    .actions,
+    nav,
+    .settings,
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    header,
+    .row,
+    .bar,
+    .result {
+      justify-content: space-between;
+    }
+    header {
+      height: 78px;
+      border-bottom: 1px solid #dce2dc;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 21px;
+    }
+    h2 {
+      font-size: 17px;
+    }
+    svg {
+      color: var(--g);
+    }
+    .badge {
+      font-size: 12px;
+      background: #dceee5;
+      padding: 5px 12px;
+      border-radius: 26px;
+      color: var(--g);
+    }
+    small,
+    .hint,
+    output {
+      color: #61716c;
+      font-size: 13px;
+    }
+    button,
+    a,
+    select {
+      cursor: pointer;
+    }
+    button,
+    select,
+    textarea,
+    input {
+      font: inherit;
+      color: inherit;
+    }
+    button,
+    a {
+      color: var(--g);
+      font-weight: 550;
+      text-decoration: none;
+    }
+    button {
+      background: transparent;
+      border: none;
+      padding: 6px 9px;
+      font-size: 14px;
+      border-radius: 8px;
+    }
+    button:hover {
+      background: #e6f1ea;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    nav {
+      gap: 3px;
+      background: #e6ebe5;
+      padding: 4px;
+      border-radius: 11px;
+    }
+    nav button {
+      padding: 8px 18px;
+      color: #667670;
+    }
+    nav .on {
+      color: var(--g);
+      background: white;
+      box-shadow: 0 1px 4px #10251513;
+    }
+    .bar {
+      margin: 30px 0 12px;
+    }
+    .actions {
+      gap: 5px;
+    }
+    .outline {
+      background: white;
+      border: 1px solid #ceddd4;
+      padding: 9px 15px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 285px;
+      gap: 18px;
+      align-items: start;
+      margin-top: 18px;
+    }
+    article,
+    aside,
+    dialog {
+      background: white;
+      border: 1px solid var(--line);
+      border-radius: 17px;
+      padding: 20px;
+      box-shadow: 0 5px 20px #14342704;
+    }
+    article + article {
+      margin-top: 12px;
+    }
+    aside {
+      position: sticky;
+      top: 12px;
+      padding: 23px;
+    }
+    .no {
+      font: 600 13px Menlo;
+      color: var(--g);
+    }
+    .controls {
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .controls select {
+      max-width: 210px;
+    }
+    .controls .actions {
+      margin-left: auto;
+    }
+    select,
+    input[type="number"],
+    input[type="text"] {
+      min-width: 0;
+      background: #fafbf8;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 7px 9px;
+      font-size: 14px;
+    }
+    textarea {
+      display: block;
+      width: 100%;
+      resize: vertical;
+      border: 0;
+      background: #fff;
+      font-size: 17px;
+      line-height: 1.85;
+      min-height: 95px;
+      margin: 12px 0;
+      padding: 8px 3px;
+      outline-color: var(--g);
+    }
+    textarea::placeholder {
+      color: #96a29c;
+    }
+    .solo textarea {
+      min-height: 234px;
+    }
+    .settings {
+      border-top: 1px solid var(--line);
+      padding-top: 14px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));
+      gap: 10px;
+    }
+    .settings label,
+    dialog label {
+      font-size: 13px;
+      color: #51635b;
+    }
+    .settings input,
+    dialog input {
+      display: block;
+      width: 100%;
+      margin-top: 5px;
+      color: #213832;
+    }
+    input {
+      accent-color: var(--g);
+    }
+    aside label {
+      font-size: 14px;
+      margin: 18px 0 4px;
+    }
+    input[type="range"] {
+      width: 100%;
+      margin: 7px 0;
+    }
+    .primary {
+      background: var(--g);
+      color: white;
+      padding: 12px 22px;
+    }
+    .primary:hover {
+      background: #084a3c;
+    }
+    #make {
+      width: 100%;
+      font-size: 16px;
+      margin-top: 18px;
+    }
+    #msg {
+      margin-top: 10px;
+      min-height: 43px;
+      display: block;
+      overflow-wrap: anywhere;
+    }
+    #history {
+      margin-top: 32px;
+    }
+    .result {
+      padding: 14px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    audio {
+      width: 48%;
+      height: 38px;
+    }
+    .result span {
+      font-size: 14px;
+    }
+    .result b {
+      color: var(--g);
+      margin-right: 12px;
+    }
+    dialog {
+      width: min(460px, 94%);
+      color: inherit;
+      padding: 26px;
+    }
+    dialog::backdrop {
+      background: #0b231f65;
+    }
+    dialog label {
+      display: block;
+      margin: 13px 0;
+    }
+    dialog textarea {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font-size: 15px;
+      padding: 10px;
+    }
+    dialog audio {
+      width: 100%;
+    }
+    #add {
+      margin: 14px 0;
+      width: 100%;
+      border: 1px dashed #9bb7a8;
+      padding: 11px;
+    }
+    #error {
+      color: #a42e16;
+    }
+    #desc {
+      min-height: 22px;
+    }
+    .err {
+      color: #ab340e;
+    }
+    #count {
+      font-size: 12px;
+    }
+    .tip {
+      margin-top: 10px;
+      font-size: 12px;
+      line-height: 1.6;
+      color: #63716c;
+    }
+    @media (max-width: 780px) {
+      main {
+        padding: 0 14px 36px;
+      }
+      header {
+        height: 66px;
+      }
+      h1 {
+        font-size: 18px;
+      }
+      .grid {
+        display: block;
+      }
+      article,
+      aside {
+        padding: 14px;
+      }
+      aside {
+        margin-top: 12px;
+        position: static;
+      }
+      .bar {
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 20px;
+      }
+      nav {
+        width: 100%;
+      }
+      nav button {
+        flex: 1;
+        padding: 7px 0;
+      }
+      .solo textarea {
+        min-height: 140px;
+      }
+      .settings {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .controls .actions {
+        margin: 0 0 0 auto;
+        flex-basis: 100%;
+        justify-content: flex-end;
+      }
+      .controls .actions:empty {
+        display: none;
+      }
+      .controls select {
+        max-width: 65%;
+        flex: 2;
+      }
+      .controls select + select {
+        flex: 1;
+        min-width: 83px;
+      }
+      .controls {
+        gap: 7px;
+      }
+      .result {
+        flex-wrap: wrap;
+      }
+      audio {
+        width: 100%;
+        order: 3;
+      }
+      .actions button {
+        padding: 5px 7px;
+      }
+      #msg {
+        min-height: 23px;
+      }
+      .badge {
+        font-size: 11px;
+      }
+      #history {
+        margin-top: 22px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1>
+        <svg
+          width="31"
+          height="31"
+          viewBox="0 0 34 34"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="3.6"
+          stroke-linecap="round"
+        >
+          <path d="M3 14v6M10 7v20M17 3v28M24 10v6M31 13v8" /></svg
+        >声线工作台
+      </h1>
+      <span class="badge">●　仅本机运行</span>
+    </header>
+    <div class="bar">
+      <nav>
+        <button data-mode="solo" class="on">单人朗读</button
+        ><button data-mode="dialog">多人对白</button
+        ><button data-mode="mix">多轨混音</button>
+      </nav>
+      <div class="actions">
+        <button id="example">填入示例</button
+        ><button id="manage">管理声线</button
+        ><button id="new" class="outline">＋ 添加声线</button>
+      </div>
+    </div>
+    <p class="hint" id="setup"></p>
+    <p class="hint" id="desc"></p>
+    <div class="grid">
+      <div>
+        <div id="lines"></div>
+        <button id="add">＋ 添加台词</button>
+      </div>
+      <aside>
+        <div class="row">
+          <h2>合成设置</h2>
+          <output id="count"></output>
+        </div>
+        <label class="row" for="pause"
+          >段内停顿<output id="pv">300 毫秒</output></label
+        ><input
+          type="range"
+          min="0"
+          max="3000"
+          step="50"
+          id="pause"
+          value="300"
+        />
+        <label class="row" for="temp"
+          >采样温度<output id="tv">0.72</output></label
+        ><input
+          type="range"
+          min=".45"
+          max=".95"
+          step=".01"
+          value=".72"
+          id="temp"
+        />
+        <div class="row"><small>更稳定</small><small>更多变化</small></div>
+        <label class="row"
+          >输出格式<select id="fmt">
+            <option value="wav">WAV 无损</option>
+            <option value="mp3">MP3 压缩</option>
+          </select></label
+        >
+        <label class="row"
+          >均衡各段音量<input type="checkbox" id="norm" checked
+        /></label>
+        <button id="make" class="primary" disabled>生成语音</button
+        ><small id="msg" role="status">连接本地服务…</small>
+      </aside>
+    </div>
+    <div id="history" class="row">
+      <h2>最近生成</h2>
+      <small>本机 · outputs/</small>
+    </div>
+    <div id="files"></div>
+  </main>
+  <dialog id="modal">
+    <form id="import">
+      <div class="row">
+        <h2>添加克隆声线</h2>
+        <button type="button" id="close">关闭</button>
+      </div>
+      <p class="hint">
+        选用本人或已获授权的单人录音。建议 8–15
+        秒，保留希望复现的情绪，避免音乐和混响。
+      </p>
+      <label
+        >声线名称<input
+          type="text"
+          required
+          maxlength="40"
+          id="name"
+          placeholder="例如 小林 · 温柔"
+      /></label>
+      <label
+        >参考录音 · 3–30 秒，最多 25 MB<input
+          type="file"
+          accept="audio/*"
+          id="file"
+          required
+      /></label>
+      <audio id="ref" controls hidden></audio>
+      <label
+        >录音原文<textarea
+          id="transcript"
+          maxlength="600"
+          placeholder="逐字填写录音里的原话，用于匹配声音与文字。"
+          required
+        ></textarea>
+      </label>
+      <div class="row">
+        <small id="error"></small
+        ><button class="primary" id="save">保存声线</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="manager">
+    <div class="row">
+      <h2>我的声线</h2>
+      <button onclick="this.closest('dialog').close()">关闭</button>
+    </div>
+    <div id="localList" style="overflow-wrap: anywhere"></div>
+    <small>声线仅保存在这台 Mac 的 profiles 目录。</small>
+  </dialog>
+  <script>
+    const $ = (s) => document.querySelector(s),
+      el = (t) => document.createElement(t);
+    let book = [],
+      styles = [],
+      mode = "solo",
+      base = false,
+      busy = true,
+      timer,
+      listing = "",
+      refUrl;
+    const defaults = (i = 0) => ({
+      voice: book[i % Math.max(1, book.length)]?.id || "",
+      text: "",
+      style: "自然",
+      speed: 1,
+      pitch: 0,
+      gain: 0,
+      pan: 0,
+      gap: 0.35,
+      start: i * 2,
+    });
+    const scripts = { solo: [defaults()], dialog: [], mix: [] };
+    const rows = () => scripts[mode];
+    const info = {
+      solo: "选择声线和表达方式，换行可另起一段。",
+      dialog: "按从上到下的顺序朗读，每句可换人。句后停顿从本句结束时算起。",
+      mix: "每条音轨从指定秒数开始，设成同一时间即可齐读。左右声像从 −100 到 +100，0 为居中。",
+    };
+    function update() {
+      let n = rows().reduce((a, b) => a + b.text.length, 0);
+      $("#count").textContent = n + " / 3000 字";
+      $("#example").disabled = rows().some((r) => r.text);
+      $("#pv").textContent = $("#pause").value + " 毫秒";
+      $("#tv").textContent = (+$("#temp").value).toFixed(2);
+      $("#make").disabled =
+        busy ||
+        !book.length ||
+        rows().some(
+          (r) =>
+            !r.voice || (!base && book.find((v) => v.id === r.voice)?.clone),
+        ) ||
+        !n ||
+        n > 3000 ||
+        rows().some((r) => !r.text.trim()) ||
+        !!$("#lines input:invalid");
+      $("#make").textContent = busy
+        ? "合成中…"
+        : mode === "mix"
+          ? "生成混音"
+          : "生成语音";
+    }
+    function draw() {
+      document
+        .querySelectorAll("nav button")
+        .forEach((b) => (b.className = b.dataset.mode === mode ? "on" : ""));
+      $("#desc").textContent = info[mode];
+      $("#add").hidden = mode === "solo";
+      $("#add").textContent = mode === "mix" ? "＋ 添加音轨" : "＋ 添加台词";
+      $("#add").disabled = rows().length >= 80;
+      $("#lines").replaceChildren();
+      rows().forEach((r, i) => {
+        let a = el("article");
+        a.className = mode;
+        a.innerHTML =
+          '<div class="controls"><span class="no"></span><select aria-label="声线"></select><select aria-label="情感风格"></select><div class="actions"></div></div><p class="tip"></p><textarea aria-label="台词" placeholder="输入要朗读的文字…" maxlength="3000"></textarea><div class="settings"></div>';
+        a.querySelector(".no").textContent = String(i + 1).padStart(2, "0");
+        const [voice, style] = a.querySelectorAll("select");
+        for (let clone of [true, false]) {
+          let g = el("optgroup");
+          g.label = clone ? "我的声线" : "内置角色";
+          book
+            .filter((v) => v.clone === clone)
+            .forEach((v) => g.append(new Option(v.name, v.id)));
+          voice.append(g);
+        }
+        if (!book.length) voice.add(new Option("请先添加声线", ""));
+        voice.value = r.voice;
+        const hint = () =>
+          (a.querySelector(".tip").textContent = !r.voice
+            ? "请先添加自己的录音和对应原文。"
+            : book.find((v) => v.id === r.voice)?.clone
+              ? "克隆声线 · 风格通过语速、音高和停顿近似，情感主要来自参考录音。"
+              : "内置角色 · 风格作为情感指令交给模型，实际表现因角色而异。");
+        voice.onchange = () => {
+          r.voice = voice.value;
+          hint();
+          update();
+        };
+        hint();
+        styles.forEach((s) => style.add(new Option(s, s)));
+        style.value = r.style;
+        style.onchange = () => (r.style = style.value);
+        const txt = a.querySelector("textarea");
+        txt.value = r.text;
+        txt.oninput = () => {
+          r.text = txt.value;
+          update();
+        };
+        function field(title, key, min, max, step) {
+          let l = el("label");
+          l.textContent = title;
+          let f = el("input");
+          Object.assign(f, {
+            type: "number",
+            min,
+            max,
+            step,
+            value: r[key],
+            required: true,
+          });
+          f.oninput = () => {
+            r[key] = f.valueAsNumber;
+            update();
+          };
+          l.append(f);
+          a.querySelector(".settings").append(l);
+        }
+        if (mode === "mix") field("开始 / 秒", "start", 0, 1800, 0.01);
+        field("语速 / 倍", "speed", 0.65, 1.6, 0.01);
+        field("音高 / 半音", "pitch", -6, 6, 0.1);
+        field("音量 / dB", "gain", -24, 9, 0.5);
+        if (mode !== "solo") field("左右声像", "pan", -100, 100, 1);
+        if (mode === "dialog") field("句后 / 秒", "gap", 0, 15, 0.01);
+        function button(t, label, fn, disabled) {
+          let b = el("button");
+          b.textContent = t;
+          b.title = label;
+          b.onclick = () => {
+            fn();
+            draw();
+          };
+          b.disabled = disabled;
+          a.querySelector(".actions").append(b);
+        }
+        if (mode !== "solo") {
+          button(
+            "↑",
+            "上移",
+            () => rows().splice(i - 1, 0, ...rows().splice(i, 1)),
+            i === 0,
+          );
+          button(
+            "↓",
+            "下移",
+            () => rows().splice(i + 1, 0, ...rows().splice(i, 1)),
+            i === rows().length - 1,
+          );
+          button(
+            "复制",
+            "复制本段",
+            () => rows().splice(i + 1, 0, { ...r }),
+            rows().length >= 80,
+          );
+          button(
+            "移除",
+            "移除本段",
+            () => rows().splice(i, 1),
+            rows().length === 1,
+          );
+        }
+        $("#lines").append(a);
+      });
+      update();
+    }
+    document.querySelectorAll("nav button").forEach(
+      (b) =>
+        (b.onclick = () => {
+          mode = b.dataset.mode;
+          if (!rows().length) scripts[mode] = [defaults(), defaults(1)];
+          draw();
+        }),
+    );
+    $("#add").onclick = () => {
+      rows().push(defaults(rows().length));
+      draw();
+      $("#lines article:last-child textarea").focus();
+    };
+    $("#example").onclick = () => {
+      scripts[mode] =
+        mode === "solo"
+          ? [
+              {
+                ...defaults(),
+                text: "你好，欢迎使用声线工作台。\n这是在这台电脑上合成的声音。",
+              },
+            ]
+          : [
+              { ...defaults(), text: "明天能交吗？", style: "疑问" },
+              {
+                ...defaults(1),
+                text: "可以，我已经准备好了。",
+                style: "愉快",
+                start: 0.65,
+              },
+            ];
+      draw();
+    };
+    $("#pause").oninput = $("#temp").oninput = update;
+    async function api(path, data) {
+      let res = await fetch(
+        path,
+        data
+          ? {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(data),
+            }
+          : {},
+      );
+      let d = await res.json();
+      if (!res.ok) throw Error(d.msg || "请求失败");
+      return d;
+    }
+    async function voices() {
+      let v = await api("/voices");
+      book = v.voices;
+      styles = v.styles;
+      base = v.base;
+      $("#setup").textContent = !base
+        ? "克隆需先运行 .venv/bin/python download_models.py base，完成后刷新页面。"
+        : !book.some((x) => x.clone)
+          ? "还没有本地声线，点击「添加声线」导入自己的录音。"
+          : "";
+      for (let group of Object.values(scripts))
+        group.forEach((r, i) => {
+          if (!book.some((v) => v.id === r.voice)) r.voice = defaults(i).voice;
+        });
+      draw();
+    }
+    function showLibrary() {
+      const list = $("#localList");
+      list.replaceChildren();
+      for (let v of book.filter((v) => v.clone)) {
+        const line = el("div");
+        line.className = "row";
+        line.style.margin = "18px 0";
+        const label = el("span");
+        label.textContent = v.name;
+        line.append(label);
+        const group = el("div");
+        group.className = "actions";
+        group.style.flexShrink = "0";
+        line.append(group);
+        for (const [action, title] of [
+          ["rename", "改名"],
+          ["delete", "删除"],
+        ]) {
+          const b = el("button");
+          b.textContent = title;
+          b.onclick = async () => {
+            let name = "";
+            if (action === "rename") {
+              name = prompt("输入新名称", v.name);
+              if (!name) return;
+            } else if (
+              !confirm(
+                "永久删除「" +
+                  v.name +
+                  "」的本地参考录音和原文？已生成的音频会保留。",
+              )
+            )
+              return;
+            try {
+              await api("/manage", { id: v.id, action, name });
+              await voices();
+              showLibrary();
+            } catch (e) {
+              alert(e.message);
+            }
+          };
+          group.append(b);
+        }
+        list.append(line);
+      }
+      if (!list.children.length) list.textContent = "还没有自定义声线。";
+    }
+    $("#manage").onclick = async () => {
+      await voices();
+      showLibrary();
+      $("#manager").showModal();
+    };
+    $("#new").onclick = () => $("#modal").showModal();
+    $("#close").onclick = () => $("#modal").close();
+    $("#file").onchange = () => {
+      let f = $("#file").files[0];
+      if (refUrl) URL.revokeObjectURL(refUrl);
+      $("#ref").hidden = !f;
+      if (f) $("#ref").src = refUrl = URL.createObjectURL(f);
+    };
+    $("#import").onsubmit = async (e) => {
+      e.preventDefault();
+      $("#save").disabled = true;
+      $("#error").textContent = "正在导入…";
+      try {
+        let f = $("#file").files[0];
+        if (f.size > 25 * 1024 ** 2) throw Error("文件超过 25 MB");
+        let data = await new Promise((ok, no) => {
+          let rd = new FileReader();
+          rd.onload = () => ok(rd.result.split(",")[1]);
+          rd.onerror = no;
+          rd.readAsDataURL(f);
+        });
+        let { id } = await api("/voices", {
+          name: $("#name").value,
+          transcript: $("#transcript").value,
+          data,
+        });
+        await voices();
+        if (mode === "solo") rows()[0].voice = id;
+        draw();
+        $("#modal").close();
+        $("#import").reset();
+        $("#ref").pause();
+        $("#ref").hidden = true;
+        URL.revokeObjectURL(refUrl);
+        $("#error").textContent = "";
+        $("#msg").textContent = "声线已保存，可从各段声线列表中选择。";
+      } catch (e) {
+        $("#error").textContent = e.message;
+      } finally {
+        $("#save").disabled = false;
+      }
+    };
+    async function refresh() {
+      clearTimeout(timer);
+      try {
+        const d = await api("/status");
+        busy = d.phase === "busy";
+        $("#msg").className = d.phase === "error" ? "err" : "";
+        $("#msg").textContent = d.msg;
+        if (listing !== JSON.stringify(d.files)) {
+          listing = JSON.stringify(d.files);
+          $("#files").replaceChildren();
+          for (let name of d.files) {
+            let line = el("div"),
+              date = name.split("-");
+            line.className = "result";
+            line.innerHTML =
+              "<span><b>" +
+              name.split(".")[1].toUpperCase() +
+              "</b>" +
+              date[1].slice(4, 6) +
+              " 月 " +
+              date[1].slice(6) +
+              " 日　" +
+              date[2].match(/../g).join(":") +
+              '</span><audio controls preload="metadata" src="/audio/' +
+              name +
+              '"></audio><a download="' +
+              name +
+              '" href="/audio/' +
+              name +
+              '">下载 ↓</a>';
+            $("#files").append(line);
+          }
+          if (!d.files.length)
+            $("#files").textContent = "生成后可在这里试听和下载。";
+        }
+        if (busy) timer = setTimeout(refresh, 1000);
+      } catch (e) {
+        $("#msg").textContent = "连接失败，正在重试…";
+        timer = setTimeout(refresh, 3000);
+      }
+      update();
+    }
+    $("#make").onclick = async () => {
+      busy = true;
+      update();
+      try {
+        await api("/generate", {
+          mode,
+          lines: rows(),
+          fmt: $("#fmt").value,
+          norm: $("#norm").checked,
+          temp: +$("#temp").value,
+          pause: +$("#pause").value,
+        });
+        refresh();
+      } catch (e) {
+        busy = false;
+        $("#msg").textContent = e.message;
+        update();
+      }
+    };
+    voices()
+      .then(refresh)
+      .catch(() => ($("#msg").textContent = "请重新启动本地服务。"));
+  </script>
+</html>

@@ -1,0 +1,16 @@
+#!/bin/zsh
+set -eu
+cd "${0:A:h}"
+umask 077
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+if [[ "$(uname -s)-$(uname -m)" != Darwin-arm64 ]]; then
+  echo '请在 Apple Silicon Mac 的原生终端中运行。' >&2
+  exit 1
+fi
+for tool in uv ffmpeg sandbox-exec; do
+  command -v "$tool" >/dev/null || { echo "缺少 $tool，请参考 README 安装。" >&2; exit 1; }
+done
+[[ -x .venv/bin/python ]] || uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r requirements.txt
+mkdir -p models profiles outputs
+echo '安装完成。下一步请运行 .venv/bin/python download_models.py base'

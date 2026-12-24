@@ -1,0 +1,15 @@
+# Only source files are tracked. Keep all local data out by default.
+/*
+!/.gitignore
+!/README.md
+!/install.sh
+!/start.sh
+!/requirements.txt
+!/download_models.py
+!/models.py
+!/server.py
+!/library.py
+!/synth.py
+!/voice.py
+!/ui.html
+!/test_studio.py

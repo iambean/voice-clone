@@ -4,7 +4,9 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-MODELS = Path(os.getenv("VOICE_MODELS", ROOT / "models")).expanduser().resolve()
+SHARED = Path.home() / "Models/Voice"
+DEFAULT = SHARED if SHARED.is_dir() else ROOT / "models"
+MODELS = Path(os.getenv("VOICE_MODELS", DEFAULT)).expanduser().resolve()
 SOURCES = {
     "base": (
         "Qwen3-TTS-12Hz-1.7B-Base-8bit",

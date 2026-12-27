@@ -1,52 +1,63 @@
-import gc
-import json
-import re
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
-
-import numpy as np
-import soundfile as sf
-
-from library import BUILTINS, CUSTOM, STYLES, library
+import json, sys, subprocess, tempfile
 from voice import gen, load
+import soundfile as sf
+import numpy as np
+
+from emotion import compile_script
+from library import library, BUILTINS, CUSTOM
+import gc
+import references, clips
 
 
-def split(text):
-    chunks = []
-    for line in text.splitlines():
-        line = line.strip()
-        while line:
-            end = min(29, len(line))
-            if end < len(line):
-                stops = [
-                    i + 1
-                    for i, c in enumerate(line[:end])
-                    if c in "，。？！；…、,.!?;： " and i >= 8
-                ]
-                if stops:
-                    end = stops[-1]
-            piece, line = line[:end].strip(), line[end:].strip()
-            if re.search(r"\w", piece):
-                chunks.append(piece)
-    return chunks
+def render_index(jobs, temp):
+    # The caller is inside the network-denied sandbox; it propagates to this child.
+    cmd = [str(references.PYTHON), "-u", str(references.ROOT / "index_worker.py")]
+    error = "IndexTTS-2 合成失败，请检查参考录音或将长句分行后重试"
+    with subprocess.Popen(
+        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as child:
+        child.stdin.write(json.dumps(dict(jobs=jobs, temperature=temp)))
+        child.stdin.close()
+        for message in child.stdout:
+            if message.startswith("错误 "):
+                error = message[3:].strip()
+            elif message.startswith("正在"):
+                print(message.strip(), flush=True)
+        if child.wait():
+            raise ValueError(error)
 
 
 SR = 24000
 
 
-def render(rows, tmp, temp):
+def render(rows, tmp, temp, plans):
     book = library()
     work = []
-    for n, r in enumerate(rows):
-        r["chunks"] = split(r["text"])
-        if not r["chunks"]:
-            raise ValueError("台词没有可朗读的内容")
-        for i, t in enumerate(r["chunks"]):
-            work.append((r["voice"], r["style"], str(tmp / f"{n}-{i}.wav"), t))
-    if len(work) > 150:
-        raise ValueError("超过 150 段，请分批合成")
+    index_jobs = []
+    records = references.catalog()
+    for n, (chunks, _) in enumerate(plans):
+        row = rows[n]
+        if row.get("_reuse"):
+            continue
+        for i, chunk in enumerate(chunks):
+            file = str(tmp / f"{n}-{i}.wav")
+            if row.get("model") == "index":
+                index_jobs.append(
+                    dict(
+                        path=str(book[row["voice"]]["path"]),
+                        file=file,
+                        text=chunk.text,
+                        ref=references.resolve(row, chunk, records),
+                        source=row["source"],
+                        style=chunk.style,
+                        strength=chunk.strength,
+                    )
+                )
+            else:
+                work.append((row["voice"], chunk, file, chunk.text))
+    if index_jobs:
+        render_index(index_jobs, temp)
     done = 0
     for builtin in (False, True):
         jobs = [x for x in work if (x[0] in BUILTINS) == builtin]
@@ -63,7 +74,7 @@ def render(rows, tmp, temp):
         else:
             model = load()
         while jobs:
-            key, style, file, text = jobs.pop(0)
+            key, chunk, file, text = jobs.pop(0)
             print(f"正在合成第 {done + 1} / {len(work)} 段", flush=True)
             if builtin:
                 out = next(
@@ -71,7 +82,7 @@ def render(rows, tmp, temp):
                         text=text,
                         voice=key,
                         lang_code="chinese",
-                        instruct=STYLES[style][3] or None,
+                        instruct=chunk.direction(),
                         temperature=temp,
                         max_tokens=155,
                     )
@@ -92,27 +103,20 @@ def render(rows, tmp, temp):
         mx.clear_cache()
 
 
-def process(r, n, tmp, pause):
-    speed, pitch, ratio, _ = (
-        STYLES[r["style"]] if r["voice"] not in BUILTINS else STYLES["自然"]
+def adjust(x, r, chunk):
+    speed, pitch, _ = (
+        (1, 0, 1)
+        if r["voice"] in BUILTINS or r.get("model") == "index"
+        else chunk.effects()
     )
     rate = 2 ** ((pitch + r["pitch"]) / 12)
     tempo = speed * r["speed"] / rate
-    parts = []
-    for i in range(len(r["chunks"])):
-        x, sr = sf.read(tmp / f"{n}-{i}.wav", dtype="float32")
-        if sr != SR or len(x) < 300 or not np.isfinite(x).all() or max(abs(x)) < 0.001:
-            raise ValueError("生成结果无效，请调整台词后重试")
-        if len(x) >= (12.35 if r["voice"] in BUILTINS else 10.2) * SR:
-            raise ValueError("单段超时，请增加换行后重试")
-        if i:
-            parts.append(
-                np.zeros(
-                    round(SR * pause * ratio * 0.001 * speed * r["speed"]), dtype="f"
-                )
-            )
-        parts.append(x)
-    filters = f"asetrate={round(SR * rate)},aresample={SR},atempo={tempo**0.5},atempo={tempo**0.5}"
+    sr = 22050 if r.get("model") == "index" else SR
+    if sr == SR and rate == tempo == 1:
+        return x
+    filters = f"asetrate={round(sr * rate)},aresample={SR}"
+    if tempo != 1:
+        filters += f",atempo={tempo**0.5},atempo={tempo**0.5}"
     cmd = [
         "ffmpeg",
         "-nostdin",
@@ -121,7 +125,7 @@ def process(r, n, tmp, pause):
         "-f",
         "f32le",
         "-ar",
-        str(SR),
+        str(sr),
         "-ac",
         "1",
         "-i",
@@ -132,9 +136,48 @@ def process(r, n, tmp, pause):
         "f32le",
         "-",
     ]
-    return np.frombuffer(
-        subprocess.check_output(cmd, input=np.concatenate(parts).tobytes()), dtype="f"
-    )
+    return np.frombuffer(subprocess.check_output(cmd, input=x.tobytes()), dtype="f")
+
+
+def process(r, n, tmp, plan):
+    chunks, tail = plan
+    parts = []
+    for i, chunk in enumerate(chunks):
+        x, sr = sf.read(tmp / f"{n}-{i}.wav", dtype="float32")
+        index = r.get("model") == "index"
+        if (
+            sr != (22050 if index else SR)
+            or len(x) < 300
+            or not np.isfinite(x).all()
+            or max(abs(x)) < 0.001
+        ):
+            raise ValueError("生成结果无效，请调整台词后重试")
+        if (
+            len(x)
+            >= (11.1 if index else 12.35 if r["voice"] in BUILTINS else 10.2) * sr
+        ):
+            raise ValueError("单段超时，请增加换行后重试")
+        if chunk.before:
+            parts.append(np.zeros(chunk.before * 24, dtype="f"))
+        parts.append(adjust(x, r, chunk))
+    if tail:
+        parts.append(np.zeros(tail * 24, dtype="f"))
+    return np.concatenate(parts)
+
+
+def take_audio(row, n, tmp, plan):
+    if row.get("_reuse"):
+        x, sr = sf.read(clips.ROOT / (row["_take"] + ".caf"), dtype="float32")
+        if sr != SR or x.ndim != 1:
+            raise ValueError("已选录音无效，请重新生成本句")
+        return x
+    x = process(row, n, tmp, plan)
+    if "_take" in row:
+        # Preserve the unpanned signal for the final mix.
+        dest = tmp / (row["_take"] + ".caf")
+        sf.write(dest, x, SR, subtype="FLOAT")
+        dest.replace(clips.ROOT / dest.name)
+    return x
 
 
 def main():
@@ -142,12 +185,13 @@ def main():
     rows = c["lines"]
     with tempfile.TemporaryDirectory(dir="outputs") as tmp:
         tmp = Path(tmp)
-        render(rows, tmp, c["temp"])
+        plans = list(compile_script(c, BUILTINS))
+        render(rows, tmp, c["temp"], plans)
         print("正在混音并导出", flush=True)
         end = 0
         tracks = []
         for n, r in enumerate(rows):
-            x = process(r, n, tmp, c["pause"])
+            x = take_audio(r, n, tmp, plans[n])
             start = round(SR * r["start"]) if c["mode"] == "mix" else end
             tracks.append((start, x, r))
             end = max(
@@ -167,6 +211,23 @@ def main():
             vol = 10 ** (r["gain"] / 20)
             if c["norm"]:
                 vol *= min(6, 0.1 / max(0.001, float(np.sqrt(np.mean(x * x)))))
+            if "_take" in r and not r["_reuse"]:
+                preview = x * vol
+                if r["pan"]:
+                    preview = np.column_stack(
+                        (
+                            preview * np.sqrt(1 - max(0, pan)),
+                            preview * np.sqrt(1 + min(0, pan)),
+                        )
+                    )
+                dest = tmp / (r["_take"] + ".wav")
+                sf.write(
+                    dest,
+                    preview / max(1, float(np.max(np.abs(preview))) / 0.94),
+                    SR,
+                    subtype="PCM_24",
+                )
+                dest.replace(clips.ROOT / dest.name)
             dest = mix[start : start + len(x)]
             dest[:, 0] += x * vol * np.sqrt(1 - max(0, pan))
             if channels == 2:

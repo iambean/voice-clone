@@ -5,7 +5,11 @@ from unittest.mock import patch
 
 import library
 from models import ready
-from synth import split
+from emotion import split as split_parts
+
+
+def split(text):
+    return list(split_parts(text))
 
 
 class TestStudio(unittest.TestCase):

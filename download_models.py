@@ -10,6 +10,11 @@ from models import MODELS, SOURCES, ready
 def download(key):
     name, rev = SOURCES[key]
     folder = MODELS / name
+    if ready(folder):
+        print(f"复用已安装模型 {folder}")
+        return
+    if folder.is_symlink():
+        raise SystemExit(f"共享模型链接不完整，请先检查 {folder}")
     print(f"下载 {name} 到 {folder}", flush=True)
     snapshot_download(
         repo_id=f"mlx-community/{name}",

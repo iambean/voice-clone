@@ -28,19 +28,8 @@ BUILTINS = (
     else {}
 )
 SANDBOX = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)"]
-# speed, pitch (semitones), pause ratio, delivery for CustomVoice
-STYLES = {
-    "自然": (1, 0, 1, ""),
-    "愉快": (1.06, 1, 0.85, "带着笑意，轻快愉悦"),
-    "兴奋": (1.12, 1.5, 0.7, "非常兴奋，有活力，重音鲜明"),
-    "温柔": (0.94, 0.35, 1.22, "轻柔温暖地说，像在安慰朋友"),
-    "平静": (0.96, -0.3, 1.15, "平静松弛地讲述"),
-    "严肃": (0.95, -0.8, 1.2, "严肃认真、沉稳有力"),
-    "低落": (0.88, -1.2, 1.35, "低落、伤感，声音放轻"),
-    "愤怒": (1.08, 0.7, 0.75, "带着愤怒，语气强烈"),
-    "疑问": (1, 0.65, 1.1, "好奇地发问，句尾自然上扬"),
-    "自嘲": (0.98, -0.35, 1.25, "略带无奈地自嘲，带一点笑意"),
-}
+from emotion import STYLES, compile_script
+import references
 
 
 def library():
@@ -68,44 +57,7 @@ def add(c):
     key = "v-" + secrets.token_hex(8)
     with tempfile.TemporaryDirectory(dir=PROFILES) as tmp:
         p = Path(tmp)
-        raw = p / "input"
-        raw.write_bytes(base64.b64decode(c["data"], validate=True))
-        if raw.stat().st_size > 25 * 1024**2:
-            raise ValueError("录音不能超过 25 MB")
-        cmd = SANDBOX + [
-            "ffmpeg",
-            "-nostdin",
-            "-v",
-            "error",
-            "-protocol_whitelist",
-            "file",
-            "-format_whitelist",
-            "wav,mp3,mov,flac,ogg,aac,aiff,matroska,webm",
-            "-i",
-            str(raw),
-            "-t",
-            "31",
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "24000",
-            "-af",
-            "highpass=f=70",
-            "-c:a",
-            "pcm_s16le",
-            str(p / "ref.wav"),
-        ]
-        try:
-            subprocess.run(cmd, check=True, timeout=45)
-        except subprocess.SubprocessError:
-            raise ValueError("录音解码失败，请换用 WAV、MP3 或 M4A") from None
-        with wave.open(str(p / "ref.wav")) as w:
-            if not 3 <= w.getnframes() / 24000 <= 30:
-                raise ValueError("请选择 3 至 30 秒的录音")
-            if max(map(abs, memoryview(w.readframes(w.getnframes())).cast("h"))) < 70:
-                raise ValueError("参考音量过低")
-        raw.unlink()
+        decode(p, c["data"])
         (p / "name.txt").write_text(name)
         (p / "ref.txt").write_text(text)
         p.rename(PROFILES / key)
@@ -137,6 +89,50 @@ def manage(c):
         raise ValueError()
 
 
+manage_voice = manage
+
+
+def decode(p, data):
+    raw = p / "input"
+    raw.write_bytes(base64.b64decode(data, validate=True))
+    if raw.stat().st_size > 25 * 1024**2:
+        raise ValueError("录音不能超过 25 MB")
+    cmd = SANDBOX + [
+        "ffmpeg",
+        "-nostdin",
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        "wav,mp3,mov,flac,ogg,aac,aiff,matroska,webm",
+        "-i",
+        str(raw),
+        "-t",
+        "31",
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "24000",
+        "-af",
+        "highpass=f=70",
+        "-c:a",
+        "pcm_s16le",
+        str(p / "ref.wav"),
+    ]
+    try:
+        subprocess.run(cmd, check=True, timeout=45)
+    except subprocess.SubprocessError:
+        raise ValueError("录音解码失败，请换用 WAV、MP3 或 M4A") from None
+    with wave.open(str(p / "ref.wav")) as w:
+        if not 3 <= w.getnframes() / 24000 <= 30:
+            raise ValueError("请选择 3 至 30 秒的录音")
+        if max(map(abs, memoryview(w.readframes(w.getnframes())).cast("h"))) < 70:
+            raise ValueError("参考音量过低")
+    raw.unlink()
+
+
 def validate(c):
     if (
         c["mode"] not in ("solo", "dialog", "mix")
@@ -154,6 +150,8 @@ def validate(c):
         raise ValueError()
     if not 0 <= c["pause"] <= 3000 or not 0.45 <= c["temp"] <= 0.95:
         raise ValueError()
+    records = references.catalog()
+    sources = {e["source"] for e in records.values()}
     count = 0
     for row in lines:
         if (
@@ -162,8 +160,23 @@ def validate(c):
             or row.setdefault("style", "自然") not in STYLES
         ):
             raise ValueError("每一段都需要选择声线并输入台词")
-        if book[row["voice"]]["path"] and not ready(BASE):
-            raise ValueError("请先运行 .venv/bin/python download_models.py base")
+        model = row.setdefault("model", "qwen")
+        if model not in ("qwen", "index"):
+            raise ValueError("不支持的合成模型")
+        if model == "qwen" and book[row["voice"]]["path"] and not ready(BASE):
+            raise ValueError("请先下载 Base 模型")
+        if model == "index":
+            if row["voice"] in BUILTINS:
+                raise ValueError("IndexTTS-2 需要克隆声线，内置角色请选择 Qwen3-TTS")
+            if not references.available():
+                raise ValueError("IndexTTS-2 未就绪，请检查本地运行环境")
+            if row.setdefault("source", "") not in sources | {""}:
+                raise ValueError("情感来源已不存在，请重新选择")
+            row["_references"] = {
+                e["style"]: e["id"]
+                for e in records.values()
+                if e["source"] == row["source"]
+            }
         count += len(row["text"])
         for k, default, lo, hi in [
             ("pitch", 0, -6, 6),
@@ -178,3 +191,4 @@ def validate(c):
                 raise ValueError("参数超出范围")
     if count > 3000:
         raise ValueError("总字数不能超过 3000")
+    list(compile_script(c, BUILTINS))

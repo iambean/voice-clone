@@ -1,25 +1,16 @@
-import json
-import os
-import re
-import secrets
-import subprocess
-import sys
-import threading
-import time
-import urllib.request
-import webbrowser
+from models import BASE, ready
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import sys, os, json, time, re, threading, secrets, subprocess, webbrowser, urllib.request
 from pathlib import Path
+from library import library, add, validate, STYLES, SANDBOX, decode, manage_voice
+import references, clips, books, shelf
+
+pause_book = threading.Event()
+import_lock = threading.Lock()
 from urllib.parse import urlsplit
 
-from library import SANDBOX, STYLES, add, library, manage, validate
-from models import BASE, ready
-
-import_lock = threading.Lock()
-
-
 os.chdir(Path(__file__).resolve().parent)
-port = int(os.getenv("PORT", "8765"))
+port = int(os.getenv("PORT", "8766"))
 host = f"127.0.0.1:{port}"
 url = "http://" + host
 out = Path("outputs")
@@ -29,26 +20,52 @@ state = {"phase": "ready", "msg": "准备就绪"}
 pat = r"Voice-\d{8}-\d{6}-[a-f0-9]{6}\.(wav|mp3)"
 
 
-def run(cfg):
+def progress(msg):
+    with lock:
+        state["msg"] = msg
+
+
+def render(cfg, report):
+    error = "生成失败，请检查终端提示，或将长句分行后重试"
+    cmd = SANDBOX + [sys.executable, "-u", "synth.py"]
+    with subprocess.Popen(
+        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as p:
+        p.stdin.write(json.dumps(cfg))
+        p.stdin.close()
+        for line in p.stdout:
+            if line.startswith("错误 "):
+                error = line[3:].strip()
+            if line.startswith("正在"):
+                report(line.strip())
+        if p.wait():
+            raise RuntimeError(error)
+
+
+def run(cfg, is_book=False):
     try:
-        error = "生成失败，请检查终端提示，或将长句分行后重试"
-        cmd = SANDBOX + [sys.executable, "-u", "synth.py"]
-        with subprocess.Popen(
-            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
-        ) as p:
-            p.stdin.write(json.dumps(cfg))
-            p.stdin.close()
-            for line in p.stdout:
-                if line.startswith("错误 "):
-                    error = line[3:].strip()
-                if line.startswith("正在"):
-                    with lock:
-                        state["msg"] = line.strip()
-            if p.wait():
-                raise RuntimeError(error)
+        if is_book:
+            if not books.generate(cfg, render, pause_book, progress):
+                with lock:
+                    state.update(phase="paused", msg="有声书已暂停")
+                return
+        else:
+            render(cfg, progress)
+        message = "已保存到 outputs"
+        if not is_book and cfg.get("publishAudio") is True:
+            try:
+                message = shelf.publish_recording(
+                    cfg["file"], cfg.get("recordingName", "口播")
+                )
+            except Exception as exc:
+                print("发布录音失败", exc, flush=True)
+                message = "录音已保存在本机，iCloud 发布失败"
+        if is_book and books.auto_publish(cfg):
+            progress("整本已生成，正在发布到 iCloud")
+            message = shelf.publish_completed(cfg) or message
         with lock:
-            state.update(phase="done", msg="已保存到 outputs", file=cfg["file"])
-    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+            state.update(phase="done", msg=message, file=cfg["file"])
+    except Exception as e:
         with lock:
             state.update(phase="error", msg=str(e))
 
@@ -69,8 +86,46 @@ class Handler(BaseHTTPRequestHandler):
             "Content-Security-Policy",
             "default-src 'self';media-src 'self' blob:;style-src 'self' 'unsafe-inline';script-src 'self' 'unsafe-inline';frame-ancestors 'none';base-uri 'none';form-action 'none'",
         )
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # Audio previews may be cancelled as the page closes.
+            self.close_connection = True
+
+    def audio(self, p):
+        # Stream long books in bounded chunks and support browser seeking.
+        size = p.stat().st_size
+        start, end = 0, size - 1
+        requested = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+        if requested:
+            start = int(requested[1])
+            if requested[2]:
+                end = min(end, int(requested[2]))
+            if start > end:
+                return self.send_error(416)
+        try:
+            self.send_response(206 if requested else 200)
+            self.send_header("Accept-Ranges", "bytes")
+            if requested:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header(
+                "Content-Type", "audio/mpeg" if p.suffix == ".mp3" else "audio/wav"
+            )
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.end_headers()
+            with p.open("rb") as stream:
+                stream.seek(start)
+                while start <= end:
+                    block = stream.read(min(131072, end - start + 1))
+                    if not block:
+                        break
+                    self.wfile.write(block)
+                    start += len(block)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
 
     def do_GET(self):
         if self.headers.get("Host") != host:
@@ -78,20 +133,77 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             return self.send(Path("ui.html").read_bytes(), "text/html; charset=utf-8")
+        if path in ("/studio.js", "/studio.css"):
+            typ = "application/javascript" if path.endswith(".js") else "text/css"
+            return self.send(Path(path[1:]).read_bytes(), typ + "; charset=utf-8")
+        if path.startswith("/takes/"):
+            key = path.removeprefix("/takes/")
+            if re.fullmatch(clips.ID, key) and clips.valid(key):
+                return self.send(
+                    (clips.ROOT / (key + ".wav")).read_bytes(), "audio/wav"
+                )
+            return self.send_error(404)
+        if path == "/books":
+            with shelf.guard:
+                items = books.listing()
+            return self.send(dict(books=items))
+        if path == "/references":
+            return self.send(
+                dict(
+                    records=list(references.catalog().values()),
+                    available=references.available(),
+                )
+            )
+        if path.startswith("/references/"):
+            key = path.removeprefix("/references/")
+            if key in references.catalog():
+                try:
+                    return self.send(
+                        (references.BANK / key / "ref.wav").read_bytes(), "audio/wav"
+                    )
+                except FileNotFoundError:
+                    pass
+            return self.send_error(404)
+        if path.startswith("/samples/"):
+            key = path.removeprefix("/samples/")
+            if key in library() and not library()[key]["path"]:
+                wav = Path("voice-samples") / (key + ".wav")
+                if wav.is_file() and not wav.is_symlink():
+                    return self.audio(wav)
+            return self.send_error(404)
+        if path.startswith("/voices/"):
+            item = library().get(path.removeprefix("/voices/"))
+            if item and item["path"]:
+                wav = item["path"] / "ref.wav"
+                if wav.is_file() and not wav.is_symlink():
+                    return self.audio(wav)
+            return self.send_error(404)
+        if path == "/favicon.ico":
+            return self.send(b"", status=204)
         if path == "/voices":
             return self.send(
                 {
                     "voices": [
-                        {"id": k, "name": v["name"], "clone": bool(v["path"])}
+                        dict(
+                            id=k,
+                            name=v["name"],
+                            clone=bool(v["path"]),
+                            sample=bool(v["path"])
+                            or (Path("voice-samples") / (k + ".wav")).is_file(),
+                        )
                         for k, v in library().items()
                     ],
                     "styles": list(STYLES),
                     "base": ready(BASE),
+                    "icloud": shelf.HELPER.is_file(),
                 }
             )
         if path == "/status":
             with lock:
                 data = state.copy()
+                data["pausing"] = bool(
+                    data.get("book") and data["phase"] == "busy" and pause_book.is_set()
+                )
             files = sorted(
                 (
                     p
@@ -112,14 +224,29 @@ class Handler(BaseHTTPRequestHandler):
             and not p.is_symlink()
             and p.is_file()
         ):
-            return self.send(
-                p.read_bytes(), "audio/mpeg" if name.endswith(".mp3") else "audio/wav"
-            )
+            return self.audio(p)
         self.send_error(404)
 
     def do_POST(self):
         if (
-            self.path not in ("/generate", "/voices", "/manage")
+            self.path
+            not in (
+                "/manage",
+                "/voices/manage",
+                "/books/delete",
+                "/books/icloud",
+                "/books/publish",
+                "/books/withdraw",
+                "/books/reveal",
+                "/generate",
+                "/voices",
+                "/references",
+                "/references/remove",
+                "/books/preview",
+                "/books/start",
+                "/books/pause",
+                "/books/resume",
+            )
             or self.headers.get("Host") != host
             or self.headers.get("Origin") != url
             or self.headers.get("Content-Type") != "application/json"
@@ -127,30 +254,149 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             n = int(self.headers["Content-Length"])
-            if not 1 <= n <= (36 * 1024**2 if self.path == "/voices" else 90000):
+            if (
+                not 1
+                <= n
+                <= (
+                    36 * 1024**2
+                    if self.path in ("/voices", "/references")
+                    else books.MAX_REQUEST
+                    if self.path in ("/books/preview", "/books/start")
+                    else 160000
+                )
+            ):
                 raise ValueError("提交内容过大")
             c = json.loads(self.rfile.read(n))
+            if self.path == "/books/delete":
+                try:
+                    with import_lock:
+                        with lock:
+                            if (
+                                state["phase"] == "busy"
+                                and state.get("book") == c["id"]
+                            ):
+                                raise ValueError(
+                                    "正在合成此书，请先暂停，等本批结束后再删除"
+                                )
+                        result = shelf.delete_book(c["id"], c.get("cloud", False))
+                        with lock:
+                            if state.get("book") == c["id"]:
+                                state.update(
+                                    phase="ready",
+                                    book=None,
+                                    job=None,
+                                    file=None,
+                                    msg="准备就绪",
+                                )
+                    return self.send(result)
+                except OSError:
+                    return self.send(
+                        {"msg": "删除失败，请检查本机和 iCloud 文件权限"}, status=400
+                    )
+            if self.path in (
+                "/books/icloud",
+                "/books/publish",
+                "/books/withdraw",
+                "/books/reveal",
+            ):
+                try:
+                    action = {
+                        "/books/icloud": shelf.describe,
+                        "/books/publish": shelf.publish,
+                        "/books/withdraw": shelf.withdraw,
+                        "/books/reveal": shelf.reveal,
+                    }[self.path]
+                    result = action(c["id"])
+                    return self.send(result)
+                except (OSError, subprocess.SubprocessError) as e:
+                    msg = (
+                        "磁盘空间不足"
+                        if getattr(e, "errno", 0) == 28
+                        else "无法访问 iCloud 云盘，请检查系统设置和文件夹权限"
+                    )
+                    return self.send({"msg": msg}, status=400)
+            if self.path in ("/manage", "/voices/manage"):
+                with import_lock, lock:
+                    if c["action"] == "delete":
+                        if state["phase"] == "busy":
+                            raise ValueError("请在合成完成后删除人物")
+                        for folder in books.ROOT.glob("*/book.json"):
+                            info = books.read(folder.parent.name)
+                            if (
+                                not info.get("complete")
+                                and info["row"]["voice"] == c["id"]
+                            ):
+                                raise ValueError(
+                                    "未完成的有声书正在使用此人物，请先完成或删除该任务"
+                                )
+                    manage_voice(c)
+                return self.send({"ok": True})
             if self.path == "/voices":
                 with import_lock:
                     key = add(c)
                 return self.send({"id": key})
-            if self.path == "/manage":
-                with lock, import_lock:
+            if self.path in ("/references", "/references/remove"):
+                with import_lock:
+                    if self.path == "/references":
+                        key = references.add_reference(c, decode)
+                    else:
+                        with lock:
+                            if state["phase"] == "busy":
+                                raise ValueError("合成中，请稍后移除参考录音")
+                            key = c["id"]
+                            references.remove_reference(key)
+                    return self.send(dict(id=key))
+            with import_lock, lock:
+                if not isinstance(c, dict):
+                    raise ValueError("请求格式错误")
+                if self.path == "/books/preview":
+                    return self.send(books.summary(books.prepare(c)))
+                if self.path == "/books/pause":
+                    if (
+                        state["phase"] != "busy"
+                        or not state.get("book")
+                        or state["book"] != c.get("id")
+                    ):
+                        raise ValueError("当前没有对应的有声书任务")
+                    pause_book.set()
+                    return self.send(dict(ok=True))
+                if self.path in ("/books/start", "/books/resume"):
                     if state["phase"] == "busy":
-                        raise ValueError("请等待合成结束")
-                    manage(c)
-                return self.send({"ok": True})
-            with lock:
+                        raise ValueError("已有生成任务")
+                    info = (
+                        books.create(books.prepare(c), auto=c.get("autoPublish", False))
+                        if self.path == "/books/start"
+                        else books.read(c["id"])
+                    )
+                    if info.get("complete"):
+                        raise ValueError("本书已经生成")
+                    pause_book.clear()
+                    state.update(
+                        phase="busy",
+                        msg="正在准备有声书",
+                        job=info["file"],
+                        book=info["id"],
+                        file=None,
+                    )
+                    threading.Thread(target=run, args=(info, True), daemon=True).start()
+                    return self.send(books.summary(info))
+                validate(c)
                 if state["phase"] == "busy":
                     return self.send({"msg": "已有生成任务"}, status=409)
-                validate(c)
+                clips.assign(c)
                 c["file"] = (
                     time.strftime("Voice-%Y%m%d-%H%M%S-")
                     + secrets.token_hex(3)
                     + "."
                     + c["fmt"]
                 )
-                state.update(phase="busy", msg="正在启动合成", file=None)
+                state.update(
+                    phase="busy",
+                    msg="正在启动合成",
+                    file=None,
+                    book=None,
+                    job=c["file"],
+                )
                 threading.Thread(target=run, args=(c,), daemon=True).start()
         except (ValueError, TypeError, AttributeError, KeyError) as e:
             return self.send(
@@ -161,7 +407,9 @@ class Handler(BaseHTTPRequestHandler):
                 },
                 status=400,
             )
-        self.send({"ok": True})
+        self.send(
+            {"ok": True, "job": c["file"], "takes": [r["_take"] for r in c["lines"]]}
+        )
 
 
 if __name__ == "__main__":

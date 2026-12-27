@@ -12,5 +12,8 @@ for tool in uv ffmpeg sandbox-exec; do
 done
 [[ -x .venv/bin/python ]] || uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
-mkdir -p models profiles outputs
+mkdir -p models profiles outputs emotion-library
+if command -v swiftc >/dev/null && ! swiftc CloudStatus.swift -o cloud-status; then
+  echo 'iCloud 状态工具未编译，仍可在本机合成。'
+fi
 echo '安装完成。下一步请运行 .venv/bin/python download_models.py base'

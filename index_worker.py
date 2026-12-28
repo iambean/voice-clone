@@ -13,6 +13,7 @@ import numpy as np
 import soundfile as sf
 import torch
 from ref_v2 import IndexTTSv2
+from segment_retry import generate_segment
 
 CACHE = ROOT / ".index-cache"
 # Approximate the existing style vocabulary with the eight IndexTTS emotions.
@@ -92,23 +93,25 @@ def main():
         model.reference_emotion = emotions.get(j["ref"])
         preset = None if j["ref"] or not j["strength"] else PRESETS[j["style"]]
         label = j["source"] if j["ref"] else ("模型预设" if preset else "原声")
-        print(
-            f"正在合成 IndexTTS-2 {n}/{len(jobs)} · {label} · {j['style']} {j['strength']}%",
-            flush=True,
-        )
-        x = model.generate(
-            text=j["text"],
-            reference_audio=speakers[j["path"]],
-            emotion=preset,
-            emo_alpha=j["strength"] / 100,
-            seed=42,
-            temperature=data["temperature"],
-            max_mel_tokens=550,
-        )
-        x = np.asarray(x, dtype="f").flatten()
-        if len(x) < 300 or not np.isfinite(x).all() or np.std(x) < 0.0001:
-            raise ValueError("IndexTTS-2 输出异常，请检查参考录音")
-        sf.write(j["file"], x, 22050, subtype="FLOAT")
+        progress = f"正在合成 IndexTTS-2 {n}/{len(jobs)} · {label} · {j['style']} {j['strength']}%"
+        print(progress, flush=True)
+
+        def one(piece, dest, attempt):
+            x = model.generate(
+                text=piece,
+                reference_audio=speakers[j["path"]],
+                emotion=preset,
+                emo_alpha=j["strength"] / 100,
+                seed=42 + attempt,
+                temperature=data["temperature"],
+                max_mel_tokens=550,
+            )
+            x = np.asarray(x, dtype="f").flatten()
+            if np.std(x) < 0.0001:
+                raise ValueError("IndexTTS-2 输出异常，请检查参考录音")
+            sf.write(dest, x, 22050, subtype="FLOAT")
+
+        generate_segment(j["file"], j["text"], "index", one, progress)
 
 
 if __name__ == "__main__":

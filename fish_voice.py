@@ -1,6 +1,8 @@
 """Fish S2 Pro inference in the sandboxed local synthesis process."""
 
 import subprocess
+from dataclasses import replace
+from segment_retry import generate_segment
 import numpy as np
 import soundfile as sf
 from models import FISH
@@ -75,25 +77,30 @@ def render_fish(jobs, book, temp):
                 (ref / "ref.txt").read_text().strip(),
             )
             mx.eval(*cache[key][1])
-        print(f"正在合成 Fish {i}/{len(jobs)} · {chunk.style}", flush=True)
-        mx.random.seed(1123)
-        out = next(
-            model.generate(
-                text=prompt_text(chunk),
-                reference_prompt=cache[key],
-                temperature=temp,
-                top_p=0.7,
-                top_k=30,
-                max_tokens=260,
-                verbose=False,
+        progress = f"正在合成 Fish {i}/{len(jobs)} · {chunk.style}"
+        print(progress, flush=True)
+
+        def one(piece, dest, attempt):
+            mx.random.seed(1123 + attempt)
+            out = next(
+                model.generate(
+                    text=prompt_text(replace(chunk, text=piece)),
+                    reference_prompt=cache[key],
+                    temperature=temp,
+                    top_p=0.7,
+                    top_k=30,
+                    max_tokens=260,
+                    verbose=False,
+                )
             )
-        )
-        sf.write(
-            file,
-            np.asarray(out.audio, dtype="f").flatten(),
-            out.sample_rate,
-            subtype="FLOAT",
-        )
+            sf.write(
+                dest,
+                np.asarray(out.audio, dtype="f").flatten(),
+                out.sample_rate,
+                subtype="FLOAT",
+            )
+
+        generate_segment(file, chunk.text, "fish", one, progress)
     cache.clear()
     del model
     mx.clear_cache()

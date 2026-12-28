@@ -1,4 +1,5 @@
 from pathlib import Path
+from segment_retry import generate_segment, checkpoints, valid
 import json, sys, subprocess, tempfile
 from voice import gen, load
 import soundfile as sf
@@ -43,6 +44,8 @@ def render(rows, tmp, temp, plans):
             continue
         for i, chunk in enumerate(chunks):
             file = str(tmp / f"{n}-{i}.wav")
+            if Path(file).is_file():
+                continue  # Restored by checkpoints.
             if row.get("model") == "fish":
                 fish_jobs.append((row["voice"], chunk, file))
             elif row.get("model") == "index":
@@ -83,26 +86,69 @@ def render(rows, tmp, temp, plans):
             model = load()
         while jobs:
             key, chunk, file, text = jobs.pop(0)
-            print(f"正在合成第 {done + 1} / {len(work)} 段", flush=True)
+            progress = f"正在合成第 {done + 1} / {len(work)} 段"
+            print(progress, flush=True)
             if builtin:
-                out = next(
-                    model.generate(
-                        text=text,
-                        voice=key,
-                        lang_code="chinese",
-                        instruct=chunk.direction(),
-                        temperature=temp,
-                        max_tokens=155,
+
+                def custom(piece, dest, attempt):
+                    out = next(
+                        model.generate(
+                            text=piece,
+                            voice=key,
+                            lang_code="chinese",
+                            instruct=chunk.direction(),
+                            temperature=temp,
+                            max_tokens=155,
+                        )
                     )
-                )
-                sf.write(file, np.asarray(out.audio), out.sample_rate, subtype="PCM_24")
-                del out
+                    sf.write(
+                        dest,
+                        np.asarray(out.audio).flatten(),
+                        out.sample_rate,
+                        subtype="PCM_24",
+                    )
+
+                generate_segment(file, text, "custom", custom, progress)
                 done += 1
             else:
                 batch = [(file, text)]
                 while jobs and jobs[0][0] == key and len(batch) < 4:
                     batch.append(jobs.pop(0)[2:])
-                gen(model, batch, seed=1123 + done, temp=temp, ref=book[key]["path"])
+                ref = book[key]["path"]
+                seed = 1123 + done
+                initial = [(str(Path(f).with_suffix(".part.wav")), t) for f, t in batch]
+                try:
+                    gen(model, initial, seed=seed, temp=temp, ref=ref)
+                except TimeoutError:
+                    # Some sequences may already have completed before the batch timed out.
+                    pass
+                failed = None
+                for offset, (dest, content) in enumerate(batch):
+
+                    def one(piece, output, attempt):
+                        gen(
+                            model,
+                            [(output, piece)],
+                            seed=seed + offset + attempt,
+                            temp=temp,
+                            ref=ref,
+                        )
+
+                    try:
+                        generate_segment(
+                            dest,
+                            content,
+                            "base",
+                            one,
+                            f"正在合成第 {done + offset + 1} / {len(work)} 段",
+                            initial=True,
+                        )
+                    except ValueError as exc:
+                        # Validate the remaining siblings before saving the checkpoint.
+                        if failed is None:
+                            failed = exc
+                if failed is not None:
+                    raise failed
                 done += len(batch)
         del model
         import mlx.core as mx
@@ -154,27 +200,9 @@ def process(r, n, tmp, plan):
         x, sr = sf.read(tmp / f"{n}-{i}.wav", dtype="float32")
         index = r.get("model") == "index"
         fish = r.get("model") == "fish"
-        if (
-            sr != (44100 if fish else 22050 if index else SR)
-            or len(x) < 300
-            or not np.isfinite(x).all()
-            or max(abs(x)) < 0.001
-        ):
+        # Raw leaves were checked before joining. A repaired span may be longer.
+        if sr != (44100 if fish else 22050 if index else SR) or not valid(x):
             raise ValueError("生成结果无效，请调整台词后重试")
-        if (
-            len(x)
-            >= (
-                12.1
-                if fish
-                else 11.1
-                if index
-                else 12.35
-                if r["voice"] in BUILTINS
-                else 10.2
-            )
-            * sr
-        ):
-            raise ValueError("单段超时，请增加换行后重试")
         if chunk.before:
             parts.append(np.zeros(chunk.before * 24, dtype="f"))
         parts.append(adjust(x, r, chunk))
@@ -204,76 +232,81 @@ def main():
     with tempfile.TemporaryDirectory(dir="outputs") as tmp:
         tmp = Path(tmp)
         plans = list(compile_script(c, BUILTINS))
-        render(rows, tmp, c["temp"], plans)
-        print("正在混音并导出", flush=True)
-        end = 0
-        tracks = []
-        for n, r in enumerate(rows):
-            x = take_audio(r, n, tmp, plans[n])
-            start = round(SR * r["start"]) if c["mode"] == "mix" else end
-            tracks.append((start, x, r))
-            end = max(
-                end,
-                start
-                + len(x)
-                + (
-                    round(r["gap"] * SR)
-                    if c["mode"] == "dialog" and n + 1 < len(rows)
-                    else 0
-                ),
-            )
-        channels = 2 if any(r["pan"] for r in rows) or c["mode"] == "mix" else 1
-        mix = np.zeros((end, channels), dtype="f")
-        for start, x, r in tracks:
-            pan = r["pan"] / 100
-            vol = 10 ** (r["gain"] / 20)
-            if c["norm"]:
-                vol *= min(6, 0.1 / max(0.001, float(np.sqrt(np.mean(x * x)))))
-            if "_take" in r and not r["_reuse"]:
-                preview = x * vol
-                if r["pan"]:
-                    preview = np.column_stack(
-                        (
-                            preview * np.sqrt(1 - max(0, pan)),
-                            preview * np.sqrt(1 + min(0, pan)),
-                        )
+        with checkpoints(rows, plans, tmp, c["temp"], library(), references.BANK):
+            render(rows, tmp, c["temp"], plans)
+            export(c, rows, tmp, plans)
+
+
+def export(c, rows, tmp, plans):
+    print("正在混音并导出", flush=True)
+    end = 0
+    tracks = []
+    for n, r in enumerate(rows):
+        x = take_audio(r, n, tmp, plans[n])
+        start = round(SR * r["start"]) if c["mode"] == "mix" else end
+        tracks.append((start, x, r))
+        end = max(
+            end,
+            start
+            + len(x)
+            + (
+                round(r["gap"] * SR)
+                if c["mode"] == "dialog" and n + 1 < len(rows)
+                else 0
+            ),
+        )
+    channels = 2 if any(r["pan"] for r in rows) or c["mode"] == "mix" else 1
+    mix = np.zeros((end, channels), dtype="f")
+    for start, x, r in tracks:
+        pan = r["pan"] / 100
+        vol = 10 ** (r["gain"] / 20)
+        if c["norm"]:
+            vol *= min(6, 0.1 / max(0.001, float(np.sqrt(np.mean(x * x)))))
+        if "_take" in r and not r["_reuse"]:
+            preview = x * vol
+            if r["pan"]:
+                preview = np.column_stack(
+                    (
+                        preview * np.sqrt(1 - max(0, pan)),
+                        preview * np.sqrt(1 + min(0, pan)),
                     )
-                dest = tmp / (r["_take"] + ".wav")
-                sf.write(
-                    dest,
-                    preview / max(1, float(np.max(np.abs(preview))) / 0.94),
-                    SR,
-                    subtype="PCM_24",
                 )
-                dest.replace(clips.ROOT / dest.name)
-            dest = mix[start : start + len(x)]
-            dest[:, 0] += x * vol * np.sqrt(1 - max(0, pan))
-            if channels == 2:
-                dest[:, 1] += x * vol * np.sqrt(1 + min(0, pan))
-        mix /= max(1, float(np.max(np.abs(mix))) / 0.94)
-        wav = tmp / "whole.wav"
-        sf.write(wav, mix, SR, subtype="PCM_24")
-        target = Path("outputs") / c["file"]
-        if c["fmt"] == "mp3":
-            mp3 = tmp / "mix.mp3"
-            subprocess.run(
-                [
-                    "ffmpeg",
-                    "-nostdin",
-                    "-v",
-                    "error",
-                    "-i",
-                    str(wav),
-                    "-c:a",
-                    "libmp3lame",
-                    "-b:a",
-                    "160k",
-                    str(mp3),
-                ],
-                check=True,
+            dest = tmp / (r["_take"] + ".wav")
+            sf.write(
+                dest,
+                preview / max(1, float(np.max(np.abs(preview))) / 0.94),
+                SR,
+                subtype="PCM_24",
             )
-            wav = mp3
-        wav.replace(target)
+            dest.replace(clips.ROOT / dest.name)
+        dest = mix[start : start + len(x)]
+        dest[:, 0] += x * vol * np.sqrt(1 - max(0, pan))
+        if channels == 2:
+            dest[:, 1] += x * vol * np.sqrt(1 + min(0, pan))
+    mix /= max(1, float(np.max(np.abs(mix))) / 0.94)
+    wav = tmp / "whole.wav"
+    sf.write(wav, mix, SR, subtype="PCM_24")
+    target = Path("outputs") / c["file"]
+    if c["fmt"] == "mp3":
+        mp3 = tmp / "mix.mp3"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-i",
+                str(wav),
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "160k",
+                str(mp3),
+            ],
+            check=True,
+        )
+        wav = mp3
+    wav.replace(target)
 
 
 if __name__ == "__main__":

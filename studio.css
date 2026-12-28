@@ -3683,3 +3683,58 @@ body.singlePage[data-v='A'] main {
   max-width: 100%;
   justify-content: flex-start;
 }
+
+/* Podcast casting */
+#replaceRole {
+  color: var(--blue);
+  background: var(--tint);
+  font-weight: 600;
+}
+.roleScope {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+  flex: none;
+}
+#roleScope {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  margin: 0;
+  color: var(--blue);
+}
+#roleHint {
+  flex: none;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.podcastPage .voiceRow {
+  grid-template-columns: 42px minmax(0, 1fr) 68px 94px 34px;
+}
+@media (max-width: 1100px) {
+  .podcastPage .dochead small {
+    display: none;
+  }
+}
+@media (max-width: 650px) {
+  .podcastPage .voiceRow {
+    grid-template-columns: 30px minmax(0, 1fr) 46px 77px 26px;
+    gap: 3px;
+    padding-inline: 0;
+  }
+  .podcastPage .voiceRow .choose {
+    padding-inline: 2px;
+  }
+  .podcastPage .dochead > div:last-child {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .podcastPage .dochead {
+    height: auto;
+    min-height: 48px;
+  }
+  .podcastPage .dochead b {
+    white-space: nowrap;
+  }
+}

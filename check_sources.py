@@ -10,6 +10,7 @@ ALLOWED = set(
 server.py library.py synth.py voice.py ui.html test_studio.py studio.js studio.css
 books.py clips.py emotion.py references.py index_worker.py CloudStatus.swift shelf.py
 Install-IndexTTS-2.command install_index.py index_download.py index-assets.json requirements-index.txt test_install_index.py
+segment_retry.py test_segment_retry.py
 fish-assets.json fish_voice.py install_fish.py test_fish.py
 Start.command qwen-assets.json test_models.py generate_samples.py test_document.py test_index.py test_emotion.py test_shelf.py check_sources.py
 """.split()

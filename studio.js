@@ -545,11 +545,52 @@ function sampleURL(v) {
 function voiceInfo(v) {
   return v.clone ? '我的克隆 · 参考原声' : voiceTraits[v.id]?.slice(0, 3).join(' · ') || '内置角色';
 }
-function showVoices(forBook = false) {
+function replaceRole(from, to) {
+  if (!podcastPage || from === to || !getVoice(to)) return;
+  const affected = rows().filter((r) => r.voice === from);
+  if (!affected.length) return;
+  const fallback = defaultModel(to);
+  const cloneTarget = getVoice(to).clone;
+  const incompatible =
+    cloneTarget && rows().findIndex((r) => r.voice === from && /[【\[]\s*情感\s*[:：]/.test(r.text));
+  if (cloneTarget && incompatible >= 0) {
+    $('#roleHint').textContent =
+      '第 ' + (incompatible + 1) + ' 句含自定义情感描述，改用预设标签后才能换成克隆人物。';
+    return;
+  }
+  if (cloneTarget && fallback === 'qwen' && !baseReady) {
+    $('#roleHint').textContent = '请先在模型管理中安装一个支持克隆的模型。';
+    return;
+  }
+  mark();
+  for (const row of affected) {
+    row.voice = to;
+    reconcileVoice(row);
+    if (row.model !== 'index') row.source = '';
+    row.take = row.signature = null;
+  }
+  delete state.master;
+  modal.close();
+  draw();
+  note('已将 ' + name(from) + ' 的 ' + affected.length + ' 句换为 ' + name(to) + '，可撤销');
+}
+
+function showVoices(forBook = false, replaceAll = false) {
   const selected = forBook ? $('#nvoice').value : cur().voice;
+  const counts = new Map();
+  if (podcastPage) for (const r of rows()) counts.set(r.voice, (counts.get(r.voice) || 0) + 1);
+  const scope = podcastPage
+    ? `<label class="roleScope">替换范围<select id="roleScope">
+        <option value="">仅第 ${num(state.sel)} 句</option>
+        ${options(
+          [...counts].map(([id, n]) => [id, name(id) + ' · 全部 ' + n + ' 句']),
+          replaceAll ? selected : '',
+        )}
+      </select></label><small id="roleHint" role="status"></small>`
+    : `<p>试听后选择，应用到${forBook ? '本书旁白' : '单句'}。内置角色统一试听中文，克隆声线播放参考原声。</p>`;
   show(
-    '人物管理',
-    `<p>试听后选择，应用到${forBook ? '本书旁白' : singlePage ? '单句' : '第 ' + num(state.sel) + ' 段'}。内置角色统一试听中文，克隆声线播放参考原声。</p>
+    replaceAll ? '替换角色' : '人物管理',
+    `${scope}
     <div class="filterRow"><input type="search" id="voiceSearch" placeholder="搜索名称、音色或语言" aria-label="搜索声线">
     <select id="voiceType" aria-label="声线类别"><option value="">全部声线</option><option>我的克隆</option><option>内置角色</option><option>男声</option><option>女声</option></select></div>
     <div class="filterRow" id="voiceResults"><small role="status"></small><button class="primary" id="new">＋ 添加声线</button></div>
@@ -602,6 +643,8 @@ function showVoices(forBook = false) {
       });
     };
     row.querySelector('.choose').onclick = () => {
+      const from = $('#roleScope')?.value;
+      if (from) return replaceRole(from, v.id);
       modal.close();
       if (forBook) {
         $('#nvoice').innerHTML = voiceOpts(v.id);
@@ -639,7 +682,33 @@ function showVoices(forBook = false) {
     filter();
   };
   $('#voiceSearch').oninput = $('#voiceType').onchange = filter;
-  filter();
+  function updateScope() {
+    const from = $('#roleScope')?.value;
+    if (podcastPage) {
+      $('#roleHint').textContent = from
+        ? '保留台词、情绪和停顿，替换后可撤销。'
+        : '默认仅改本句，可切换为全部台词。';
+      for (const row of list.children) {
+        const id = row.querySelector('.audition').dataset.id;
+        const same = id === (from || selected);
+        const btn = row.querySelector('.choose');
+        row.classList.toggle('selected', same);
+        row.dataset.common = String(getVoice(id).clone || featuredIds.includes(id) || counts.has(id));
+        btn.disabled = same;
+        btn.textContent = from
+          ? same
+            ? '原角色'
+            : '替换 ' + counts.get(from) + ' 句'
+          : same
+            ? '已选择'
+            : '选择';
+        btn.setAttribute('aria-label', btn.textContent + ' · ' + name(id));
+      }
+    }
+    filter();
+  }
+  if (podcastPage) $('#roleScope').onchange = updateScope;
+  updateScope();
   $('#new').onclick = () => {
     modal.close();
     $('#voiceImport').dataset.target = forBook ? 'book' : 'script';
@@ -850,7 +919,7 @@ function draw() {
     b.classList.toggle('chosen', b.dataset.v === mode);
     b.setAttribute('aria-pressed', String(b.dataset.v === mode));
   });
-  let doc = `<div class="dochead between"><div class="flex"><b>${state.mode === 'mix' ? '多轨混音' : mode === 'B' ? '剧本' : '对白'}</b><small class="hide">点击文字直接编辑</small></div><div><button id="clearScript" class="danger" title="清空全部台词" onclick="clearScript()">清空</button><button onclick="example()">示例</button><button onclick="paste()">${icon('paste', 15)}粘贴多句</button><button onclick="add(rows().length)">${icon('plus', 15)}加一句</button></div></div>`;
+  let doc = `<div class="dochead between"><div class="flex"><b>${state.mode === 'mix' ? '多轨混音' : mode === 'B' ? '剧本' : '对白'}</b><small class="hide">点击文字直接编辑</small></div><div><button id="replaceRole" onclick="showVoices(false,true)">替换角色</button><button id="clearScript" class="danger" title="清空全部台词" onclick="clearScript()">清空</button><button onclick="example()">示例</button><button onclick="paste()">${icon('paste', 15)}粘贴多句</button><button onclick="add(rows().length)">${icon('plus', 15)}加一句</button></div></div>`;
   $('#canvas').innerHTML =
     mode === 'A'
       ? `<article class="quick"><div class="between"><b>试一句</b><small id="singleCount"></small></div><div class="line sel" data-i="0">${field(cur(), 0)}</div><div id="inspector">${panel()}</div><details class="singleMore"><summary>标签和输出设置</summary>${tagbar()}<button onclick="settingsDialog()">输出格式与采样</button></details></article>`

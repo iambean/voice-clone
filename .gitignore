@@ -41,3 +41,5 @@
 !/fish_voice.py
 !/install_fish.py
 !/test_fish.py
+!/segment_retry.py
+!/test_segment_retry.py

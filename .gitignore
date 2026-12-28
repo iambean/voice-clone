@@ -28,3 +28,9 @@
 !/test_emotion.py
 !/test_shelf.py
 !/check_sources.py
+!/Install-IndexTTS-2.command
+!/install_index.py
+!/index_download.py
+!/index-assets.json
+!/requirements-index.txt
+!/test_install_index.py

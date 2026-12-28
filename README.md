@@ -4,7 +4,18 @@
 
 仓库只提供源码，不含模型、个人录音、声线、转写或生成结果。安装依赖与下载模型需要联网，完成后可离线运行。
 
-## 快速开始
+## 一键安装 IndexTTS-2
+
+适用于 Apple Silicon Mac。下载并解压本项目，在访达双击 **Install-IndexTTS-2.command**，等待终端显示「IndexTTS-2 已就绪」，然后运行 `./start.sh`。如果已启动工作台，也可点击页面上的「安装 IndexTTS-2」并确认。安装期间不要关闭服务，点击安装前不会下载模型。
+
+- 首次安装建议预留至少 10 GB 可用空间。模型和配置下载量约 4.69 GB，另外需要引擎、Python 依赖与临时空间。脚本会通过已有的 [Homebrew](https://brew.sh/zh-cn/) 补装缺少的 uv 和 FFmpeg。已装好两者时无需 Homebrew。
+- 从终端安装可在项目目录执行 `zsh Install-IndexTTS-2.command`。已装工作台也可以运行 `.venv/bin/python download_models.py index`。依赖、引擎和模型均自动准备，无需手动转换权重。安装中断请重跑，已校验的文件和完整分片会复用。遇到已有文件冲突，安装器会停止，建议指定新的 `VOICE_MODELS` 目录，不要覆盖已有权重。
+- 安装后点「人物管理」导入本人或已授权的录音和原文，选中该克隆人物即可使用 IndexTTS-2。未安装 Qwen Base 时，克隆人物自动选择 IndexTTS-2。只安装 IndexTTS-2 不会附带内置人物。可另行下载 CustomVoice。
+- 在「情感参考库」自行导入已授权的情感录音，或者选择「仅模型预设」。支持单句、播客和有声书。推理在禁止联网的子进程中运行。
+- 引擎来自 [solar2ain/mlx-indextts](https://github.com/solar2ain/mlx-indextts/tree/c25a3dbb0e3a2cbb6ee0bcbccb768b59098ff29a)，安装时仅提取并校验 Python 源码和许可证，并为 2.0 的情感参考增加混合逻辑。权重来自 [MLX FP16 转换](https://huggingface.co/mlx-community/IndexTTS-2-fp16)、[IndexTeam](https://huggingface.co/IndexTeam/IndexTTS-2) 和 [W2V-BERT](https://huggingface.co/facebook/w2v-bert-2.0)。使用前请查看对应许可，IndexTTS-2 权重的商业用途需另获授权。
+- `.index-runtime/` 保存独立的 Python 3.12 环境和推理代码，`.index-cache/` 保存本地特征。模型位于所选模型目录下的 `IndexTTS-2/`。这些内容都不应提交到 Git。
+
+## 安装 Qwen
 
 适用于原生 arm64 macOS，使用 MLX、Metal 和系统提供的 sandbox-exec。当前未适配 Intel Mac、Linux 或 Windows。先安装 Git 和 [Homebrew](https://brew.sh/zh-cn/)，再在终端运行以下命令。
 
@@ -17,7 +28,7 @@ cd voice-clone
 ./start.sh
 ```
 
-安装脚本会用 uv 创建独立的 Python 3.12 环境。启动后自动打开 [本机工作台](http://127.0.0.1:8766)，终端按 Ctrl+C 停止。下次使用只需运行 `./start.sh`。
+安装脚本会用 uv 创建独立的 Python 3.12 环境。运行 ./start.sh 后自动打开 [本机工作台](http://127.0.0.1:8766)，终端按 Ctrl+C 停止。下次使用只需运行 `./start.sh`。
 
 如果端口已占用，运行 `PORT=8767 ./start.sh`。只启动服务可加 `--no-open`。未下载模型也能先启动页面、导入和管理声线。
 
@@ -49,7 +60,6 @@ models/
 ## 可选能力
 
 - iCloud 云盘需启用系统同步，并使用 Swift 工具链编译状态检测工具。安装脚本会尝试编译，也可以执行 `swiftc CloudStatus.swift -o cloud-status`。公开版三个入口均默认关闭上传，只有本人明确选择时才将成品写入当前用户的 iCloud 云盘。请勿共享书架目录。
-- IndexTTS-2 仅提供可选适配接口。默认安装只配置 Qwen，不下载或捆绑第三方 IndexTTS-2 引擎。需要自行准备兼容的 `.index-runtime/env/bin/python`、`.index-runtime/engine/mlx_indextts`、支持 reference_emotion 的 `.index-runtime/ref_v2.py` 及模型根目录下的 `IndexTTS-2/`。仅在检测到所需文件时显示该选项。请自行核对所用模型与引擎许可。
 
 ## 本地数据与隐私
 

@@ -11,12 +11,15 @@
       <a id="editorTab" href="/?view=podcast">播客</a>
       <a id="books" href="/?view=books">有声书</a>
       <a id="singleTab" href="/">单句</a>
-      <button id="voices">人物管理</button
-      ><button id="bankBtn">情感参考库</button>
+      <button id="voices">人物管理</button><button id="bankBtn">情感参考库</button>
       <button id="help" title="使用说明">帮助</button>
     </nav>
   </header>
-  <div id="setup" role="status"></div>
+  <div class="installBar">
+    <span id="setup" role="status"></span
+    ><button class="border" id="installIndex" hidden>安装 IndexTTS-2</button
+    ><span id="installStatus" role="status"></span>
+  </div>
   <main>
     <div class="bar">
       <div class="flex">

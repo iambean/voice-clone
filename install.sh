@@ -16,4 +16,6 @@ mkdir -p models profiles outputs emotion-library
 if command -v swiftc >/dev/null && ! swiftc CloudStatus.swift -o cloud-status; then
   echo 'iCloud 状态工具未编译，仍可在本机合成。'
 fi
-echo '安装完成。下一步请运行 .venv/bin/python download_models.py base'
+if [[ "${1:-}" != index ]]; then
+  echo '工作台已安装。可启动网页安装 IndexTTS-2，或运行 .venv/bin/python download_models.py base'
+fi

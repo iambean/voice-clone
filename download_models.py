@@ -1,6 +1,7 @@
 """Explicit model installation only. No access to profiles or output files."""
 
 import argparse
+from pathlib import Path
 
 from huggingface_hub import snapshot_download
 
@@ -31,8 +32,16 @@ def download(key):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="下载声线工作台使用的 MLX 权重")
     parser.add_argument(
-        "model", choices=["base", "custom", "all"], nargs="?", default="base"
+        "model", choices=["base", "custom", "all", "index"], nargs="?", default="base"
     )
     which = parser.parse_args().model
-    for key in SOURCES if which == "all" else [which]:
-        download(key)
+    if which == "index":
+        import subprocess, sys
+
+        subprocess.run(
+            [sys.executable, "-u", str(Path(__file__).with_name("install_index.py"))],
+            check=True,
+        )
+    else:
+        for key in SOURCES if which == "all" else [which]:
+            download(key)

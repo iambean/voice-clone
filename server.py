@@ -70,6 +70,35 @@ def run(cfg, is_book=False):
             state.update(phase="error", msg=str(e))
 
 
+def install_index():
+    # Only the explicit install request can start this fixed downloader.
+    # Never pass the browser body, a profile, or a generated file to it.
+    try:
+        model_file = ""
+        with subprocess.Popen(
+            [sys.executable, "-u", "install_index.py"],
+            stdout=subprocess.PIPE,
+            text=True,
+            env={**os.environ, "UV_HTTP_TIMEOUT": "180"},
+        ) as child:
+            for line in child.stdout:
+                line = line.strip()
+                if line.startswith("下载 "):
+                    model_file = line
+                if line.startswith("[") or line.startswith(("下载 ", "已校验")):
+                    progress(line)
+                elif re.fullmatch(r"\d+/\d+", line):
+                    progress(model_file + " · " + line)
+                print(line, flush=True)
+            if child.wait() or not references.available():
+                raise RuntimeError("安装未完成，请检查网络与磁盘后重试，详见终端")
+        with lock:
+            state.update(phase="ready", installing=False, msg="IndexTTS-2 已就绪")
+    except Exception as exc:
+        with lock:
+            state.update(phase="error", installing=False, msg=str(exc))
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -231,6 +260,7 @@ class Handler(BaseHTTPRequestHandler):
         if (
             self.path
             not in (
+                "/index/install",
                 "/manage",
                 "/voices/manage",
                 "/books/delete",
@@ -267,6 +297,23 @@ class Handler(BaseHTTPRequestHandler):
             ):
                 raise ValueError("提交内容过大")
             c = json.loads(self.rfile.read(n))
+            if self.path == "/index/install":
+                if c != {"confirm": "IndexTTS-2"}:
+                    raise ValueError("请明确确认安装 IndexTTS-2")
+                with lock:
+                    if state["phase"] == "busy":
+                        return self.send({"msg": "请等待当前任务完成"}, status=409)
+                    if not references.available():
+                        state.update(
+                            phase="busy",
+                            installing=True,
+                            job=None,
+                            book=None,
+                            file=None,
+                            msg="正在准备安装…",
+                        )
+                        threading.Thread(target=install_index, daemon=True).start()
+                return self.send({"ok": True})
             if self.path == "/books/delete":
                 try:
                     with import_lock:

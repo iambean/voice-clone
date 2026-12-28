@@ -3559,3 +3559,20 @@ body.singlePage[data-v='A'] main {
   text-align: center;
   background: #fff4dc;
 }
+
+.installBar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.installBar span:empty {
+  display: none;
+}
+.installBar button {
+  margin-top: 8px;
+  color: var(--blue);
+}

@@ -9,6 +9,7 @@ ALLOWED = set(
 .gitignore README.md install.sh start.sh requirements.txt download_models.py models.py
 server.py library.py synth.py voice.py ui.html test_studio.py studio.js studio.css
 books.py clips.py emotion.py references.py index_worker.py CloudStatus.swift shelf.py
+Install-IndexTTS-2.command install_index.py index_download.py index-assets.json requirements-index.txt test_install_index.py
 generate_samples.py test_document.py test_index.py test_emotion.py test_shelf.py check_sources.py
 """.split()
 )

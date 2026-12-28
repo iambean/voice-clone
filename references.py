@@ -3,11 +3,11 @@
 from pathlib import Path
 import json, re, secrets, tempfile
 from emotion import STYLES
+from models import MODELS
 
 ROOT = Path(__file__).resolve().parent
 BANK = ROOT / "emotion-library"
 RUNTIME = ROOT / ".index-runtime"
-from models import MODELS
 
 INDEX_MODEL = MODELS / "IndexTTS-2"
 PYTHON = RUNTIME / "env/bin/python"
@@ -15,14 +15,17 @@ PYTHON = RUNTIME / "env/bin/python"
 
 def available():
     return all(
-        path.is_file()
+        path.is_file() and path.stat().st_size > 0
         for path in (
             PYTHON,
+            RUNTIME / "installed-v1",
             RUNTIME / "ref_v2.py",
             RUNTIME / "engine/mlx_indextts/generate_v2.py",
             *(
                 INDEX_MODEL / name
                 for name in (
+                    "hf_cache/facebook/w2v-bert-2.0/config.json",
+                    "hf_cache/facebook/w2v-bert-2.0/preprocessor_config.json",
                     "config.yaml",
                     "tokenizer.model",
                     "feat1.pt",

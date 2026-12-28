@@ -66,6 +66,8 @@ let book = [],
   styles = [],
   records = [],
   indexReady = false,
+  baseReady = false,
+  installing = false,
   state,
   pending,
   versions = [],
@@ -114,11 +116,23 @@ function face(id) {
   if (id === 'vivian' || id === 'serena') return portrait(name(id));
   return `<span class="portrait letter" style="background:${voiceTraits[id]?.[3] || '#e2e6ff'}">${esc(name(id).slice(0, 1))}</span>`;
 }
+function defaultModel(id) {
+  return !baseReady && indexReady && getVoice(id)?.clone ? 'index' : 'qwen';
+}
+function updateSetup() {
+  $('#setup').textContent =
+    book.length === 0
+      ? '先在人物管理添加自己的声线，或下载 CustomVoice 后重启。'
+      : !baseReady && !indexReady
+        ? '请安装 IndexTTS-2 或下载 Qwen Base 后使用克隆。'
+        : '';
+  $('#installIndex').hidden = indexReady;
+}
 function lineDefaults() {
   return {
     id: crypto.randomUUID(),
     voice: preferredVoice(),
-    model: 'qwen',
+    model: defaultModel(preferredVoice()),
     source: '',
     style: '自然',
     strength: 100,
@@ -474,6 +488,20 @@ async function poll() {
     const s = await api('/status');
     files = s.files;
     setBusy(s);
+    $('#installIndex').disabled = busy;
+    if (s.installing) {
+      installing = true;
+      $('#installStatus').textContent = s.msg;
+    } else if (installing) {
+      installing = false;
+      $('#installStatus').textContent = s.msg;
+      await reloadBank();
+      if (indexReady) {
+        if (!baseReady) for (const row of rows()) row.model = defaultModel(row.voice);
+        if (shelfPage) syncBookSources?.();
+        else draw();
+      }
+    }
     if (pending && (s.file === pending.job || files.includes(pending.job))) finish();
     else if (pending && s.phase !== 'busy') {
       pending = null;
@@ -655,7 +683,7 @@ function setVoice(id) {
   if (id === x.voice) return;
   mark();
   x.voice = id;
-  if (!getVoice(id)?.clone || !indexReady) x.model = 'qwen';
+  if (!getVoice(id)?.clone || !indexReady || !baseReady) x.model = defaultModel(id);
   if (baseVoice(x)) {
     x.style = '自然';
     x.strength = 100;
@@ -676,7 +704,9 @@ function modelOpts(x) {
   return options(
     [
       ...(clone && indexReady ? [['index', 'IndexTTS-2']] : []),
-      ['qwen', clone ? 'Qwen3-TTS Base' : 'Qwen3-TTS CustomVoice'],
+      ...(!clone || baseReady || !indexReady
+        ? [['qwen', clone ? 'Qwen3-TTS Base' : 'Qwen3-TTS CustomVoice']]
+        : []),
     ],
     x.model,
   );
@@ -1149,7 +1179,7 @@ function paste() {
         let row = { ...cur(), id: crypto.randomUUID(), take: null, signature: null };
         if (v) {
           row.voice = v.id;
-          row.model = 'qwen';
+          row.model = defaultModel(v.id);
           text = text.replace(/^[^：:]+[：:]/, '').trim();
         }
         row.text = text;
@@ -1275,14 +1305,8 @@ function historyView() {
 async function loadVoices() {
   const data = await api('/voices');
   book = data.voices;
+  baseReady = data.base;
   document.body.classList.toggle('noCloud', !data.icloud);
-  $('#setup').textContent =
-    book.length === 0
-      ? '请在人物管理添加自己的声线，或下载 CustomVoice 模型并重启。'
-      : !data.base
-        ? '克隆声线需下载 Base 模型。'
-        : '';
-
   styles = data.styles;
   $('#refStyle').replaceChildren(...styles.map((n) => new Option(n, n)));
 }
@@ -1303,6 +1327,7 @@ async function reloadBank() {
   const data = await api('/references');
   records = data.records;
   indexReady = data.available;
+  updateSetup();
   $('#sources').replaceChildren(...[...new Set(records.map((e) => e.source))].map((n) => new Option(n, n)));
   $('#recordList').replaceChildren();
   const preview = $('#listen');
@@ -1691,6 +1716,7 @@ function renderBooksPage() {
   let narrator = { ...cur() };
   function sync() {
     narrator.voice = $('#nvoice').value;
+    if (!baseReady && indexReady) narrator.model = defaultModel(narrator.voice);
     if (narrator.source && !sources().includes(narrator.source)) narrator.source = '';
     if (!getVoice(narrator.voice)?.clone || !indexReady) narrator.model = 'qwen';
     $('#nmodel').innerHTML = modelOpts(narrator);
@@ -1764,7 +1790,7 @@ function renderBooksPage() {
       showVoices(true);
       return;
     }
-    narrator.model = 'qwen';
+    narrator.model = defaultModel($('#nvoice').value);
     sync();
   };
   $('#nmodel').onchange = (e) => {
@@ -1991,13 +2017,36 @@ modal.onclose = () => {
   }
 };
 window.onresize = () => $$('.line textarea').forEach(resize);
+$('#installIndex').onclick = async () => {
+  if (
+    !confirm(
+      '安装 IndexTTS-2？将从 GitHub、PyPI 和 Hugging Face 下载引擎、依赖和约 4.69 GB 模型。建议预留 10 GB。请遵守模型非商业许可。不会上传录音。',
+    )
+  )
+    return;
+  try {
+    $('#installIndex').disabled = true;
+    await api('/index/install', { confirm: 'IndexTTS-2' });
+    installing = true;
+    poll();
+  } catch (e) {
+    $('#installStatus').textContent = e.message;
+    $('#installIndex').disabled = false;
+  }
+};
 async function boot() {
   await Promise.all([loadVoices(), reloadBank()]);
+  updateSetup();
   let saved;
   try {
     saved = JSON.parse(localStorage.getItem(key));
   } catch {}
   state = saved?.state || fresh();
+  for (const row of rows()) {
+    if (!row.voice) row.voice = preferredVoice();
+    if ((!indexReady && row.model === 'index') || (!baseReady && indexReady))
+      row.model = defaultModel(row.voice);
+  }
   if (singlePage && !getVoice(cur().voice)) state.list[0] = { ...lineDefaults(), text: cur().text };
   if (shelfPage) {
     state = fresh();

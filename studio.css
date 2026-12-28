@@ -3576,3 +3576,74 @@ body.singlePage[data-v='A'] main {
   margin-top: 8px;
   color: var(--blue);
 }
+#models {
+  color: var(--blue);
+  font-weight: 600;
+  min-width: 78px;
+}
+.booksPage header .tools #models {
+  display: inline-flex;
+}
+#modal:has(#modelCards) {
+  width: min(620px, 94vw);
+}
+.modelCard {
+  border: 1px solid var(--line);
+  padding: 14px;
+  margin: 10px 0;
+  border-radius: 12px;
+}
+.modelCard button {
+  font-size: 13px;
+  padding: 9px;
+  min-width: 82px;
+}
+.modelCard .done:disabled {
+  opacity: 1;
+  background: #e5f5ee;
+  color: #19755a;
+}
+.modelCard progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--blue);
+}
+.modelCard p,
+.modelName,
+.modelCard small {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.modelName {
+  color: #575c79;
+}
+.modelCard p {
+  margin: 6px 0 0;
+}
+#installStatus:not(:empty) {
+  padding: 7px;
+  overflow-wrap: anywhere;
+  color: var(--blue);
+}
+@media (max-width: 950px) {
+  header .tools #models {
+    min-width: 0;
+    padding-inline: 4px;
+  }
+}
+@media (max-width: 720px) {
+  header .tools #models {
+    grid-area: 1/4/2/5;
+    font-size: 12px;
+    min-width: 66px;
+  }
+  header .brand {
+    grid-column: 1/4;
+  }
+  .modelCard {
+    padding: 10px;
+  }
+  .modelCard button {
+    min-width: 72px;
+  }
+}

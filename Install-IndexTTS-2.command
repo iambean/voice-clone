@@ -2,7 +2,7 @@
 set -eu
 cd "${0:A:h}"
 umask 077
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="$PWD/.tools:/opt/homebrew/bin:/usr/local/bin:$PATH"
 [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || { echo "需要 Apple Silicon Mac"; exit 1; }
 echo '将安装 IndexTTS-2、MLX 引擎及独立依赖。首次下载模型约 4.69 GB，建议至少保留 10 GB 空间。'
 echo '请遵守模型许可：https://huggingface.co/mlx-community/IndexTTS-2-fp16'

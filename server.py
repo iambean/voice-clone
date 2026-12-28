@@ -1,4 +1,5 @@
-from models import BASE, ready
+from models import BASE, CUSTOM, ready
+from library import BUILTINS, CHARACTERS
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sys, os, json, time, re, threading, secrets, subprocess, webbrowser, urllib.request
 from pathlib import Path
@@ -70,33 +71,84 @@ def run(cfg, is_book=False):
             state.update(phase="error", msg=str(e))
 
 
-def install_index():
-    # Only the explicit install request can start this fixed downloader.
-    # Never pass the browser body, a profile, or a generated file to it.
+# Fixed actions only. Never accept arbitrary download URLs or shell commands.
+INSTALLERS = {
+    "base": ("Qwen3-TTS Base", ["download_models.py", "base"]),
+    "custom": ("Qwen3-TTS CustomVoice", ["download_models.py", "custom"]),
+    "index": ("IndexTTS-2", ["install_index.py"]),
+    "samples": ("角色试听", ["generate_samples.py"]),
+}
+
+
+def installed(key):
+    if key == "index":
+        return references.available()
+    if key == "samples":
+        return ready(CUSTOM) and all(
+            (Path("voice-samples") / (k + ".wav")).is_file() for k in CHARACTERS
+        )
+    return ready(BASE if key == "base" else CUSTOM)
+
+
+def installation_state():
+    return {k: installed(k) for k in INSTALLERS}
+
+
+def update_install(msg, percent=None):
+    with lock:
+        state.update(msg=msg, percent=percent)
+
+
+def install_model(key):
+    label, command = INSTALLERS[key]
     try:
-        model_file = ""
+        asset = None
+        count = 0
         with subprocess.Popen(
-            [sys.executable, "-u", "install_index.py"],
+            [sys.executable, "-u", *command],
             stdout=subprocess.PIPE,
             text=True,
             env={**os.environ, "UV_HTTP_TIMEOUT": "180"},
         ) as child:
-            for line in child.stdout:
-                line = line.strip()
-                if line.startswith("下载 "):
-                    model_file = line
-                if line.startswith("[") or line.startswith(("下载 ", "已校验")):
-                    progress(line)
-                elif re.fullmatch(r"\d+/\d+", line):
-                    progress(model_file + " · " + line)
+            for raw in child.stdout:
+                line = raw.strip()
                 print(line, flush=True)
-            if child.wait() or not references.available():
-                raise RuntimeError("安装未完成，请检查网络与磁盘后重试，详见终端")
+                if line.startswith("ASSET "):
+                    _, offset, size, total, filename = line.split(" ", 4)
+                    asset = (int(offset), int(size), int(total), filename)
+                    update_install("下载 " + filename, int(offset) * 100 // int(total))
+                elif line in CHARACTERS and key == "samples":
+                    count += 1
+                    update_install(
+                        "生成试听 " + str(count) + "/" + str(len(CHARACTERS)),
+                        count * 100 // len(CHARACTERS),
+                    )
+                elif re.fullmatch(r"\d+/\d+", line):
+                    if asset:
+                        start, size, total, name = asset
+                        current, n = map(int, line.split("/"))
+                        update_install(
+                            "下载 " + name + " · " + line,
+                            min(99, int((start + size * current / n) * 100 / total)),
+                        )
+                    else:
+                        update_install("下载分片 " + line)
+                elif line.startswith(("[", "下载 ", "已校验", "正在准备")):
+                    update_install(line)
+            if child.wait() or not installed(key):
+                raise RuntimeError(
+                    label
+                    + " 未完成，请检查网络、磁盘空间和模型目录，重试可复用完整分片"
+                )
         with lock:
-            state.update(phase="ready", installing=False, msg="IndexTTS-2 已就绪")
+            if key == "custom":
+                BUILTINS.update(CHARACTERS)
+            state.update(
+                phase="ready", installing=False, msg=label + " 已就绪", percent=100
+            )
     except Exception as exc:
         with lock:
-            state.update(phase="error", installing=False, msg=str(exc))
+            state.update(phase="error", installing=False, msg=str(exc), percent=None)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -210,6 +262,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/favicon.ico":
             return self.send(b"", status=204)
         if path == "/voices":
+            if ready(CUSTOM) and not BUILTINS:
+                BUILTINS.update(CHARACTERS)
             return self.send(
                 {
                     "voices": [
@@ -230,6 +284,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/status":
             with lock:
                 data = state.copy()
+                data["models"] = installation_state()
                 data["pausing"] = bool(
                     data.get("book") and data["phase"] == "busy" and pause_book.is_set()
                 )
@@ -261,6 +316,7 @@ class Handler(BaseHTTPRequestHandler):
             self.path
             not in (
                 "/index/install",
+                "/models/install",
                 "/manage",
                 "/voices/manage",
                 "/books/delete",
@@ -297,22 +353,38 @@ class Handler(BaseHTTPRequestHandler):
             ):
                 raise ValueError("提交内容过大")
             c = json.loads(self.rfile.read(n))
-            if self.path == "/index/install":
-                if c != {"confirm": "IndexTTS-2"}:
-                    raise ValueError("请明确确认安装 IndexTTS-2")
+            if self.path in ("/index/install", "/models/install"):
+                if self.path == "/index/install" and c == {"confirm": "IndexTTS-2"}:
+                    c = {"model": "index", "confirm": True}
+                if (
+                    not isinstance(c, dict)
+                    or set(c) != {"model", "confirm"}
+                    or c["confirm"] is not True
+                    or c["model"] not in INSTALLERS
+                ):
+                    raise ValueError("请选择要安装的模型并确认")
+                key = c["model"]
                 with lock:
                     if state["phase"] == "busy":
                         return self.send({"msg": "请等待当前任务完成"}, status=409)
-                    if not references.available():
+                    if key == "samples" and not ready(CUSTOM):
+                        raise ValueError("请先安装 CustomVoice")
+                    if not installed(key):
                         state.update(
                             phase="busy",
                             installing=True,
+                            model=key,
+                            percent=None,
                             job=None,
                             book=None,
                             file=None,
                             msg="正在准备安装…",
                         )
-                        threading.Thread(target=install_index, daemon=True).start()
+                        threading.Thread(
+                            target=install_model, args=(key,), daemon=True
+                        ).start()
+                    elif key == "custom":
+                        BUILTINS.update(CHARACTERS)
                 return self.send({"ok": True})
             if self.path == "/books/delete":
                 try:

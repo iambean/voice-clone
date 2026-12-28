@@ -4,42 +4,30 @@
 
 仓库只提供源码，不含模型、个人录音、声线、转写或生成结果。安装依赖与下载模型需要联网，完成后可离线运行。
 
-## 一键安装 IndexTTS-2
+## 第一次使用，无需输入命令
 
-适用于 Apple Silicon Mac。下载并解压本项目，在访达双击 **Install-IndexTTS-2.command**，等待终端显示「IndexTTS-2 已就绪」，然后运行 `./start.sh`。如果已启动工作台，也可点击页面上的「安装 IndexTTS-2」并确认。安装期间不要关闭服务，点击安装前不会下载模型。
+1. 从 [GitHub Releases](https://github.com/iambean/voice-clone/releases/latest) 下载 **Source code (zip)**，解压到可写目录。
+2. 在访达双击 **Start.command**。首次运行会准备 Python 3.12、uv、FFmpeg 和网页依赖，然后自动打开 [工作台](http://127.0.0.1:8766/)。终端窗口显示服务日志，使用期间请保持打开。此脚本没有 Apple 公证，macOS 可能提示确认。
+3. 点顶部 **模型管理**，按用途选择一个模型并确认。无需全部安装。可关闭网页，保持本机服务运行。安装成功后可直接使用，无需重启。
 
-- 首次安装建议预留至少 10 GB 可用空间。模型和配置下载量约 4.69 GB，另外需要引擎、Python 依赖与临时空间。脚本会通过已有的 [Homebrew](https://brew.sh/zh-cn/) 补装缺少的 uv 和 FFmpeg。已装好两者时无需 Homebrew。
-- 从终端安装可在项目目录执行 `zsh Install-IndexTTS-2.command`。已装工作台也可以运行 `.venv/bin/python download_models.py index`。依赖、引擎和模型均自动准备，无需手动转换权重。安装中断请重跑，已校验的文件和完整分片会复用。遇到已有文件冲突，安装器会停止，建议指定新的 `VOICE_MODELS` 目录，不要覆盖已有权重。
-- 安装后点「人物管理」导入本人或已授权的录音和原文，选中该克隆人物即可使用 IndexTTS-2。未安装 Qwen Base 时，克隆人物自动选择 IndexTTS-2。只安装 IndexTTS-2 不会附带内置人物。可另行下载 CustomVoice。
-- 在「情感参考库」自行导入已授权的情感录音，或者选择「仅模型预设」。支持单句、播客和有声书。推理在禁止联网的子进程中运行。
+| 你想做什么 | 安装哪个 | 模型下载量 |
+| --- | --- | --- |
+| 用授权录音克隆声音、朗读长文 | [Qwen3-TTS Base](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit) | 3.10 GB |
+| 没有参考录音，直接选内置人物 | [Qwen3-TTS CustomVoice](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16) | 4.52 GB |
+| 给克隆声线加入独立情绪录音 | [IndexTTS-2](https://huggingface.co/mlx-community/IndexTTS-2-fp16) | 4.69 GB，另需独立依赖 |
+
+适用于 Apple Silicon Mac，使用 MLX、Metal 和 macOS sandbox-exec。首次启动优先复用已有工具，缺少时在项目内安装 uv、FFmpeg 与运行环境。若从其他位置移动项目导致环境失效，请重新解压并备份迁移自己的数据。模型清单固定版本和校验值，下载中断可点重试。安装与语音生成共用一个任务位。已有同名文件与预期版本冲突时不会覆盖。
+
+## IndexTTS-2
+
+安装该模型建议预留至少 10 GB 空间。导入自己的录音后，在克隆人物的模型选择里切换。Qwen Base 和 IndexTTS-2 都安装时，优先 Qwen Base。仅安装 IndexTTS-2 时仍可独立克隆。情感参考库支持已授权录音。
+
 - 引擎来自 [solar2ain/mlx-indextts](https://github.com/solar2ain/mlx-indextts/tree/c25a3dbb0e3a2cbb6ee0bcbccb768b59098ff29a)，安装时仅提取并校验 Python 源码和许可证，并为 2.0 的情感参考增加混合逻辑。权重来自 [MLX FP16 转换](https://huggingface.co/mlx-community/IndexTTS-2-fp16)、[IndexTeam](https://huggingface.co/IndexTeam/IndexTTS-2) 和 [W2V-BERT](https://huggingface.co/facebook/w2v-bert-2.0)。使用前请查看对应许可，IndexTTS-2 权重的商业用途需另获授权。
 - `.index-runtime/` 保存独立的 Python 3.12 环境和推理代码，`.index-cache/` 保存本地特征。模型位于所选模型目录下的 `IndexTTS-2/`。这些内容都不应提交到 Git。
 
-## 安装 Qwen
+## 可选的终端入口与模型路径
 
-适用于原生 arm64 macOS，使用 MLX、Metal 和系统提供的 sandbox-exec。当前未适配 Intel Mac、Linux 或 Windows。先安装 Git 和 [Homebrew](https://brew.sh/zh-cn/)，再在终端运行以下命令。
-
-```sh
-brew install uv ffmpeg
-git clone https://github.com/iambean/voice-clone.git
-cd voice-clone
-./install.sh
-.venv/bin/python download_models.py base
-./start.sh
-```
-
-安装脚本会用 uv 创建独立的 Python 3.12 环境。运行 ./start.sh 后自动打开 [本机工作台](http://127.0.0.1:8766)，终端按 Ctrl+C 停止。下次使用只需运行 `./start.sh`。
-
-如果端口已占用，运行 `PORT=8767 ./start.sh`。只启动服务可加 `--no-open`。未下载模型也能先启动页面、导入和管理声线。
-
-## 模型
-
-| 选择 | 用途 | 下载量 |
-| --- | --- | --- |
-| [Base 8-bit](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit) | 用自己的参考录音克隆声音 | 约 3.1 GB |
-| [CustomVoice bf16](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16) | 可选，提供 9 个内置角色和情感指令 | 约 4.5 GB |
-
-需要内置角色时运行 `.venv/bin/python download_models.py custom` 后重启服务。一次安装两套可使用 `.venv/bin/python download_models.py all`。下载未完成时可重跑。模型从 Hugging Face 的固定版本下载，遵循各模型页面所列许可。
+一般使用只需要双击 Start.command。开发者仍可通过 `./install.sh` 和 `./start.sh` 安装并启动，或用 `PORT=8767 ./start.sh --no-open` 指定端口且不打开网页。原有 `.venv/bin/python download_models.py base`、`custom`、`all`（两套 Qwen）和 `index` 入口继续提供。
 
 如果已有 `~/Models/Voice`，默认加载和安装到该共享目录，否则使用项目的 `models/`。也可以在下载和启动之前设置相同的 `export VOICE_MODELS="/你的模型根目录"`。手动下载时保持以下目录名和各仓库内部结构，包括 speech_tokenizer 子目录。
 
@@ -55,7 +43,7 @@ models/
 - **有声书**：拖入 TXT，最多 1 MiB、20 万字符。先检查预览，再选择旁白并生成。支持 UTF-8、GB18030、带 BOM 的 UTF-16。单本最多 2000 批，暂停在当前批结束后生效，重新启动后可手动继续。长篇建议用 MP3，保持 Mac 和服务运行。
 - **播客**：列表和对白视图共用剧本，可逐段设置人物、插入情绪和停顿、重新生成某段、复用已完成的录音。多轨混音在「合成设置」中。一次最多 3000 字符、80 行、150 个语音片段。
 - **情绪**：例如 `[温柔]欢迎回来。[停顿:0.5秒][兴奋:90]好久不见！`。自定义情感描述仅供 CustomVoice 角色使用。Base 默认保留参考录音的表达，行内风格以语速、音高和停顿近似。
-- **人物**：默认只展开三个常用系统角色和自定义人物。可搜索、展开更多、改名或删除自己导入的人物。系统角色不可删除。安装 CustomVoice 后，运行 `.venv/bin/python generate_samples.py` 在本地生成试听，再刷新页面。仓库不提供任何音频。
+- **人物**：默认只展开三个常用系统角色和自定义人物。可搜索、展开更多、改名或删除自己导入的人物。系统角色不可删除。安装 CustomVoice 后，在「模型管理」点击「生成试听」即可在本地生成 9 条试听。仓库不提供任何音频。
 
 ## 可选能力
 

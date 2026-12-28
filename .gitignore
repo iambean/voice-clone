@@ -34,3 +34,6 @@
 !/index-assets.json
 !/requirements-index.txt
 !/test_install_index.py
+!/Start.command
+!/qwen-assets.json
+!/test_models.py

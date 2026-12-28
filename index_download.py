@@ -77,7 +77,7 @@ def install_asset(item, root, workers=12):
         try:
             for n, job in enumerate(as_completed(jobs), 1):
                 job.result()
-                if n % 20 == 0 or n == len(jobs):
+                if n % 4 == 0 or n == len(jobs):
                     print(f"  {n}/{len(jobs)}", flush=True)
         except BaseException:
             for job in jobs:

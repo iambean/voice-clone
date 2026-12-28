@@ -122,11 +122,10 @@ function defaultModel(id) {
 function updateSetup() {
   $('#setup').textContent =
     book.length === 0
-      ? '先在人物管理添加自己的声线，或下载 CustomVoice 后重启。'
+      ? '从「模型管理」安装内置人物，或在「人物管理」添加自己的声音。'
       : !baseReady && !indexReady
-        ? '请安装 IndexTTS-2 或下载 Qwen Base 后使用克隆。'
+        ? '请在「模型管理」安装 Qwen Base 或 IndexTTS-2。'
         : '';
-  $('#installIndex').hidden = indexReady;
 }
 function lineDefaults() {
   return {
@@ -488,20 +487,7 @@ async function poll() {
     const s = await api('/status');
     files = s.files;
     setBusy(s);
-    $('#installIndex').disabled = busy;
-    if (s.installing) {
-      installing = true;
-      $('#installStatus').textContent = s.msg;
-    } else if (installing) {
-      installing = false;
-      $('#installStatus').textContent = s.msg;
-      await reloadBank();
-      if (indexReady) {
-        if (!baseReady) for (const row of rows()) row.model = defaultModel(row.voice);
-        if (shelfPage) syncBookSources?.();
-        else draw();
-      }
-    }
+    await reconcileModels(s);
     if (pending && (s.file === pending.job || files.includes(pending.job))) finish();
     else if (pending && s.phase !== 'busy') {
       pending = null;
@@ -514,7 +500,7 @@ async function poll() {
     pollTimer = setTimeout(poll, 3000);
     return;
   }
-  if (busy || shelfPage) pollTimer = setTimeout(poll, busy ? 1000 : 5000);
+  if (busy || shelfPage || $('#modelCards')) pollTimer = setTimeout(poll, busy ? 1000 : 5000);
 }
 
 function stopDialogAudio() {
@@ -584,7 +570,7 @@ function showVoices(forBook = false) {
     let btn = row.querySelector('.audition');
     if (!v.sample) {
       btn.disabled = true;
-      btn.title = '请先运行 generate_samples.py 生成试听';
+      btn.title = '请在模型管理中生成试听';
     }
     btn.dataset.id = v.id;
     btn.onclick = () => {
@@ -2017,25 +2003,132 @@ modal.onclose = () => {
   }
 };
 window.onresize = () => $$('.line textarea').forEach(resize);
-$('#installIndex').onclick = async () => {
-  if (
-    !confirm(
-      '安装 IndexTTS-2？将从 GitHub、PyPI 和 Hugging Face 下载引擎、依赖和约 4.69 GB 模型。建议预留 10 GB。请遵守模型非商业许可。不会上传录音。',
-    )
-  )
-    return;
-  try {
-    $('#installIndex').disabled = true;
-    await api('/index/install', { confirm: 'IndexTTS-2' });
-    installing = true;
-    poll();
-  } catch (e) {
-    $('#installStatus').textContent = e.message;
-    $('#installIndex').disabled = false;
-  }
+const catalog = {
+  base: ['Qwen3-TTS Base', '克隆自己的声音', '导入授权录音和原文，适合自然旁白与长篇朗读。', '3.10 GB'],
+  custom: ['Qwen3-TTS CustomVoice', '使用内置人物', '提供 9 个角色和情绪指令，无需准备录音。', '4.52 GB'],
+  index: [
+    'IndexTTS-2',
+    '为克隆人物增加情绪',
+    '支持独立情感参考和强度。另需安装引擎及依赖，模型限非商业用途。',
+    '4.69 GB',
+  ],
+  samples: ['人物试听', '生成 9 条试听', '仅在本机生成，完成后到人物管理试听。', '无需下载'],
 };
+let modelState = {},
+  lastModels = '';
+function paintModels(s) {
+  if (!s.models) return;
+  modelState = s.models;
+  const active = s.installing ? s.model : null;
+  $('#installStatus').textContent = active ? catalog[active][0] + ' · ' + s.msg : '';
+  $('#models').textContent = active ? '安装中…' : '模型管理';
+  if (!$('#modelCards')) return;
+  for (const [id, [title]] of Object.entries(catalog)) {
+    const card = $('#card-' + id);
+    card.hidden = id === 'samples' && !modelState.custom;
+    const action = card.querySelector('button'),
+      ready = modelState[id],
+      running = active === id,
+      failed = s.model === id && s.phase === 'error';
+    action.disabled = ready || busy;
+    action.textContent = running
+      ? id === 'samples'
+        ? '生成中'
+        : '安装中'
+      : ready
+        ? id === 'samples'
+          ? '已生成'
+          : '已安装'
+        : failed
+          ? '重试'
+          : id === 'samples'
+            ? '生成试听'
+            : '一键安装';
+    action.className = ready ? 'done' : 'primary';
+    const meter = card.querySelector('progress');
+    meter.hidden = !running;
+    if (s.percent == null) meter.removeAttribute('value');
+    else meter.value = s.percent;
+    const msg = card.querySelector('small');
+    msg.className = failed ? 'err' : '';
+    msg.textContent =
+      running || failed ? s.msg + (running && s.percent != null ? ' · ' + s.percent + '%' : '') : '';
+  }
+  $('#modelNote').textContent = active
+    ? '安装由本机服务执行，关闭网页后仍会继续。'
+    : busy
+      ? '合成任务完成后即可安装。'
+      : '可单独安装任意模型。已有模型会自动识别。';
+}
+function showModels() {
+  show(
+    '模型管理',
+    '<p id="modelNote"></p><div id="modelCards"></div><small>下载量为模型文件大小。请保持服务运行，网络中断后可重试。不会上传录音。</small>',
+  );
+  for (const [id, [title, usage, desc, amount]] of Object.entries(catalog)) {
+    let card = el('div');
+    card.id = 'card-' + id;
+    card.className = 'modelCard';
+    card.innerHTML = `<div class="between"><div><b>${usage}</b><div class="modelName">${title} · ${amount}</div></div><button disabled>检查中</button></div><p>${desc}</p><progress hidden max="100"></progress><small role="status"></small>`;
+    card.querySelector('button').onclick = async () => {
+      if (busy) return;
+      if (
+        id !== 'samples' &&
+        !confirm(
+          `安装 ${title}？\n模型下载约 ${amount}。${id === 'index' ? '另需独立依赖，建议预留 10 GB。请遵守非商业许可。' : ''}\n只从固定公开来源下载，不会上传声音文件。`,
+        )
+      )
+        return;
+      card.querySelector('button').disabled = true;
+      try {
+        await api('/models/install', { model: id, confirm: true });
+        installing = true;
+        await poll();
+      } catch (e) {
+        card.querySelector('button').disabled = false;
+        $('#modelNote').textContent = e.message;
+      }
+    };
+    $('#modelCards').append(card);
+  }
+  paintModels(status);
+  poll();
+}
+$('#models').onclick = showModels;
+async function reconcileModels(s) {
+  if (!s.models) return;
+  const stamp = JSON.stringify(s.models);
+  const changed = stamp !== lastModels;
+  lastModels = stamp;
+  paintModels(s);
+  if (s.installing) {
+    installing = true;
+    return;
+  }
+  if (!changed && !installing) return;
+  installing = false;
+  await loadVoices();
+  if (shelfPage) {
+    const select = $('#nvoice');
+    if (select) select.innerHTML = voiceOpts(select.value || preferredVoice());
+  } else {
+    for (const row of rows()) {
+      if (!row.voice) row.voice = preferredVoice();
+      if (!baseReady && s.models.index) row.model = defaultModel(row.voice);
+    }
+  }
+  await reloadBank();
+  if (!shelfPage && changed && document.activeElement?.tagName !== 'TEXTAREA') draw();
+  if (s.model && s.phase !== 'error' && !modal.open) note(s.msg);
+}
 async function boot() {
   await Promise.all([loadVoices(), reloadBank()]);
+  lastModels = JSON.stringify({
+    base: baseReady,
+    custom: book.some((v) => !v.clone),
+    index: indexReady,
+    samples: book.some((v) => !v.clone) && book.filter((v) => !v.clone).every((v) => v.sample),
+  });
   updateSetup();
   let saved;
   try {

@@ -1,6 +1,7 @@
-"""Local model paths. Never download anything from the UI process."""
+"""Local model paths. Downloads run in a separate installer only after explicit selection."""
 
 import os
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -21,16 +22,16 @@ BASE = MODELS / SOURCES["base"][0]
 CUSTOM = MODELS / SOURCES["custom"][0]
 
 
+ASSETS = json.loads((ROOT / "qwen-assets.json").read_text())
+
+
 def ready(directory):
-    return all(
-        (directory / file).is_file() and (directory / file).stat().st_size > 0
-        for file in (
-            "config.json",
-            "model.safetensors",
-            "speech_tokenizer/config.json",
-            "speech_tokenizer/model.safetensors",
-            "tokenizer_config.json",
-            "vocab.json",
-            "merges.txt",
+    key = next((k for k, (name, _) in SOURCES.items() if name == directory.name), None)
+    if not key:
+        return False
+    try:
+        return all(
+            (directory / a["file"]).stat().st_size == a["size"] for a in ASSETS[key]
         )
-    )
+    except OSError:
+        return False

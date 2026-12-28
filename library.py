@@ -12,21 +12,18 @@ ROOT = Path(__file__).resolve().parent
 PROFILES = ROOT / "profiles"
 
 PROFILES.mkdir(mode=0o700, exist_ok=True)
-BUILTINS = (
-    {
-        "vivian": "Vivian",
-        "serena": "Serena",
-        "uncle_fu": "Uncle Fu",
-        "eric": "Eric",
-        "dylan": "Dylan",
-        "ryan": "Ryan",
-        "aiden": "Aiden",
-        "ono_anna": "Ono Anna",
-        "sohee": "Sohee",
-    }
-    if ready(CUSTOM)
-    else {}
-)
+CHARACTERS = {
+    "vivian": "Vivian",
+    "serena": "Serena",
+    "uncle_fu": "Uncle Fu",
+    "eric": "Eric",
+    "dylan": "Dylan",
+    "ryan": "Ryan",
+    "aiden": "Aiden",
+    "ono_anna": "Ono Anna",
+    "sohee": "Sohee",
+}
+BUILTINS = CHARACTERS.copy() if ready(CUSTOM) else {}
 SANDBOX = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)(deny network*)"]
 from emotion import STYLES, compile_script
 import references

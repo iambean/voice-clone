@@ -5,9 +5,8 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SHARED = Path.home() / "Models/Voice"
-DEFAULT = SHARED if SHARED.is_dir() else ROOT / "models"
-MODELS = Path(os.getenv("VOICE_MODELS", DEFAULT)).expanduser().resolve()
+SHARED = Path.home() / "Models/TTS"
+MODELS = Path(os.getenv("VOICE_MODELS", SHARED)).expanduser().resolve()
 SOURCES = {
     "base": (
         "Qwen3-TTS-12Hz-1.7B-Base-8bit",
@@ -32,6 +31,19 @@ def ready(directory):
     try:
         return all(
             (directory / a["file"]).stat().st_size == a["size"] for a in ASSETS[key]
+        )
+    except OSError:
+        return False
+
+
+FISH = MODELS / "Fish-S2-Pro-8bit"
+FISH_ASSETS = json.loads((ROOT / "fish-assets.json").read_text())
+
+
+def fish_ready():
+    try:
+        return all(
+            (FISH / a["target"]).stat().st_size == a["size"] for a in FISH_ASSETS
         )
     except OSError:
         return False

@@ -1,4 +1,4 @@
-from models import BASE, CUSTOM, ready
+from models import BASE, CUSTOM, FISH, fish_ready, ready
 from library import BUILTINS, CHARACTERS
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sys, os, json, time, re, threading, secrets, subprocess, webbrowser, urllib.request
@@ -75,12 +75,15 @@ def run(cfg, is_book=False):
 INSTALLERS = {
     "base": ("Qwen3-TTS Base", ["download_models.py", "base"]),
     "custom": ("Qwen3-TTS CustomVoice", ["download_models.py", "custom"]),
+    "fish": ("Fish Audio S2 Pro", ["install_fish.py"]),
     "index": ("IndexTTS-2", ["install_index.py"]),
     "samples": ("角色试听", ["generate_samples.py"]),
 }
 
 
 def installed(key):
+    if key == "fish":
+        return fish_ready()
     if key == "index":
         return references.available()
     if key == "samples":
@@ -151,6 +154,31 @@ def install_model(key):
             state.update(phase="error", installing=False, msg=str(exc), percent=None)
 
 
+MODEL_PATHS = {
+    "base": BASE,
+    "custom": CUSTOM,
+    "index": references.INDEX_MODEL,
+    "fish": FISH,
+}
+
+
+def model_locations():
+    result = {}
+    for key, path in MODEL_PATHS.items():
+        actual = path.resolve()
+        try:
+            unique = {}
+            for path in actual.rglob("*"):
+                if path.is_file():
+                    stat = path.stat()
+                    unique[(stat.st_dev, stat.st_ino)] = stat.st_size
+            size = sum(unique.values())
+        except OSError:
+            size = 0
+        result[key] = dict(path=str(actual), size=size)
+    return result
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -212,6 +240,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Host") != host:
             return self.send_error(403)
         path = urlsplit(self.path).path
+        if path == "/models":
+            return self.send(dict(models=installation_state(), paths=model_locations()))
         if path == "/":
             return self.send(Path("ui.html").read_bytes(), "text/html; charset=utf-8")
         if path in ("/studio.js", "/studio.css"):
@@ -317,6 +347,7 @@ class Handler(BaseHTTPRequestHandler):
             not in (
                 "/index/install",
                 "/models/install",
+                "/models/reveal",
                 "/manage",
                 "/voices/manage",
                 "/books/delete",
@@ -385,6 +416,13 @@ class Handler(BaseHTTPRequestHandler):
                         ).start()
                     elif key == "custom":
                         BUILTINS.update(CHARACTERS)
+                return self.send({"ok": True})
+            if self.path == "/models/reveal":
+                folder = MODEL_PATHS.get(c["model"])
+                if not folder or not folder.is_dir():
+                    raise ValueError("模型目录不存在")
+                if subprocess.run(["/usr/bin/open", str(folder.resolve())]).returncode:
+                    raise ValueError("无法打开模型目录")
                 return self.send({"ok": True})
             if self.path == "/books/delete":
                 try:

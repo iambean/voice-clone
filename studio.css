@@ -3647,3 +3647,39 @@ body.singlePage[data-v='A'] main {
     min-width: 72px;
   }
 }
+
+.modelCard .location {
+  font-size: 12px;
+  color: var(--blue);
+  padding: 2px;
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+  word-break: break-all;
+}
+#modal:has(#modelCards) {
+  overflow-y: auto;
+}
+
+/* Keep each spoken emotion inside the existing list column. */
+.line .tag.emotionsInOrder {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 0;
+  background: transparent;
+  color: #5853cc;
+}
+.emotionBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 7px;
+}
+.chat .tag.emotionsInOrder {
+  flex-direction: row;
+  flex-wrap: wrap;
+  max-width: 100%;
+  justify-content: flex-start;
+}

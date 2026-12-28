@@ -151,7 +151,9 @@ def generation_settings(info):
     row = info.get("row") or {}
     voice = row.get("voice", "")
     model, source = row.get("model"), row.get("source")
-    if model == "index":
+    if model == "fish":
+        model, source = "Fish Audio S2 Pro", "模型标签"
+    elif model == "index":
         model = "IndexTTS-2"
         if source == "":
             source = "仅模型预设"

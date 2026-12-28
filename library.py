@@ -6,7 +6,7 @@ import tempfile
 import wave
 from pathlib import Path
 
-from models import BASE, CUSTOM, ready
+from models import BASE, CUSTOM, ready, fish_ready
 
 ROOT = Path(__file__).resolve().parent
 PROFILES = ROOT / "profiles"
@@ -158,10 +158,15 @@ def validate(c):
         ):
             raise ValueError("每一段都需要选择声线并输入台词")
         model = row.setdefault("model", "qwen")
-        if model not in ("qwen", "index"):
+        if model not in ("qwen", "index", "fish"):
             raise ValueError("不支持的合成模型")
         if model == "qwen" and book[row["voice"]]["path"] and not ready(BASE):
             raise ValueError("请先下载 Base 模型")
+        if model == "fish":
+            if not book[row["voice"]]["path"]:
+                raise ValueError("Fish 需要克隆声线")
+            if not fish_ready():
+                raise ValueError("请先在模型管理中安装 Fish")
         if model == "index":
             if row["voice"] in BUILTINS:
                 raise ValueError("IndexTTS-2 需要克隆声线，内置角色请选择 Qwen3-TTS")

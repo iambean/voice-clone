@@ -37,3 +37,7 @@
 !/Start.command
 !/qwen-assets.json
 !/test_models.py
+!/fish-assets.json
+!/fish_voice.py
+!/install_fish.py
+!/test_fish.py

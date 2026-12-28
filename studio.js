@@ -105,9 +105,7 @@ const getVoice = (id) => book.find((v) => v.id === id),
   name = (id) => getVoice(id)?.name || '缺少声线';
 const options = (arr, val) =>
   arr
-    .map(
-      ([id, title]) => `<option value="${esc(id)}" ${val === id ? 'selected' : ''}>${esc(title)}</option>`,
-    )
+    .map(([id, title]) => `<option value="${esc(id)}" ${val === id ? 'selected' : ''}>${esc(title)}</option>`)
     .join('');
 const sources = () => [...new Set(records.map((e) => e.source))];
 const fileURL = (f) => '/audio/' + encodeURIComponent(f),
@@ -117,14 +115,26 @@ function face(id) {
   return `<span class="portrait letter" style="background:${voiceTraits[id]?.[3] || '#e2e6ff'}">${esc(name(id).slice(0, 1))}</span>`;
 }
 function defaultModel(id) {
-  return !baseReady && indexReady && getVoice(id)?.clone ? 'index' : 'qwen';
+  if (!getVoice(id)?.clone || baseReady) return 'qwen';
+  return indexReady ? 'index' : modelState.fish ? 'fish' : 'qwen';
+}
+function reconcileVoice(row) {
+  const clone = getVoice(row.voice)?.clone;
+  const ready = clone
+    ? row.model === 'qwen'
+      ? baseReady
+      : row.model === 'index'
+        ? indexReady
+        : row.model === 'fish' && modelState.fish
+    : row.model === 'qwen';
+  if (!ready) row.model = defaultModel(row.voice);
 }
 function updateSetup() {
   $('#setup').textContent =
     book.length === 0
       ? '从「模型管理」安装内置人物，或在「人物管理」添加自己的声音。'
-      : !baseReady && !indexReady
-        ? '请在「模型管理」安装 Qwen Base 或 IndexTTS-2。'
+      : book.some((v) => v.clone) && !baseReady && !indexReady && !modelState.fish
+        ? '请在「模型管理」安装 Qwen Base、IndexTTS-2 或 Fish。'
         : '';
 }
 function lineDefaults() {
@@ -187,6 +197,8 @@ function save() {
   persist();
   if ($('#singleCount')) $('#singleCount').textContent = cur().text.length + ' / 3000 字符';
   $('.meta').textContent = rows().length + ' 句 · ' + rows().reduce((a, x) => a + x.text.length, 0) + ' 字';
+  const clear = $('#clearScript');
+  if (clear) clear.disabled = rows().length === 1 && !cur().text;
   $('#undo').disabled = !past.length;
   $('#redo').disabled = !future.length;
   $('#versions').innerHTML = icon('history') + (singlePage ? '试听记录' : '版本记录');
@@ -237,9 +249,7 @@ function playUI() {
     : (singlePage ? '' : num(i) + '　') +
       name(x.voice) +
       ' · ' +
-      (baseVoice(x) && effective(x).style === '自然'
-        ? '原声'
-        : effective(x).style + ' ' + effective(x).strength + '%');
+      (baseVoice(x) && !/[【\[]/.test(x.text) && x.style === '自然' ? '原声' : emotionSummary(x));
   const msg = status.phase === 'busy' || status.phase === 'error' ? status.msg : null;
   const kind = $('#kind');
   kind.textContent =
@@ -425,6 +435,12 @@ async function make(full = false) {
   const doc = clone(state),
     list = full ? doc.list : [doc.list[doc.sel]];
   if (list.some((r) => !getVoice(r.voice))) return note('人物已删除，请重新选择声线');
+  if (
+    list.some(
+      (r) => !modelState[r.model === 'qwen' ? (getVoice(r.voice)?.clone ? 'base' : 'custom') : r.model],
+    )
+  )
+    return note('请先在模型管理安装相应模型');
   if (list.some((r) => !r.text.trim())) return note('请先填写空白台词或将它删除');
   if (modal.open) modal.close();
   const { fmt, temp, pause, norm } = doc;
@@ -579,8 +595,7 @@ function showVoices(forBook = false) {
         current = v.id;
         player.src = sampleURL(v);
       }
-      $('#sampleName').textContent =
-        v.name + (v.clone ? ' · 参考原声' : ' · 窗外的雨停了，我们出去走走吧。');
+      $('#sampleName').textContent = v.name + (v.clone ? ' · 参考原声' : ' · 窗外的雨停了，我们出去走走吧。');
       player.play().catch((e) => {
         if (e.name !== 'AbortError' && current === v.id)
           $('#sampleName').textContent = '无法播放，请检查本地录音';
@@ -669,7 +684,7 @@ function setVoice(id) {
   if (id === x.voice) return;
   mark();
   x.voice = id;
-  if (!getVoice(id)?.clone || !indexReady || !baseReady) x.model = defaultModel(id);
+  reconcileVoice(x);
   if (baseVoice(x)) {
     x.style = '自然';
     x.strength = 100;
@@ -686,16 +701,24 @@ function voiceOpts(id) {
   );
 }
 function modelOpts(x) {
-  const clone = getVoice(x.voice)?.clone;
-  return options(
-    [
-      ...(clone && indexReady ? [['index', 'IndexTTS-2']] : []),
-      ...(!clone || baseReady || !indexReady
-        ? [['qwen', clone ? 'Qwen3-TTS Base' : 'Qwen3-TTS CustomVoice']]
-        : []),
-    ],
-    x.model,
-  );
+  const clone = !!getVoice(x.voice)?.clone;
+  return ['base', 'custom', 'index', 'fish']
+    .map((id) => {
+      const compatible = id === 'custom' ? !clone : clone;
+      const usable = compatible && modelState[id];
+      const reason = !modelState[id]
+        ? '未安装'
+        : !compatible
+          ? id === 'custom'
+            ? '仅内置人物'
+            : '仅克隆人物'
+          : '';
+      const key = id === 'base' || id === 'custom' ? 'qwen' : id;
+      const value = compatible ? key : 'unavailable-' + id;
+      const label = catalog[id][0] + (reason ? ' · ' + reason : '');
+      return `<option value="${value}" ${usable ? '' : 'disabled'} ${compatible && x.model === key ? 'selected' : ''}>${label}</option>`;
+    })
+    .join('');
 }
 function sourceOpts(x) {
   return x.model === 'index'
@@ -719,6 +742,7 @@ function hint() {
     : getVoice(x.voice)?.clone
       ? '通过语速、音高与停顿调节'
       : '支持自定义情感指令';
+  if (x.model === 'fish') msg = 'Fish · 情绪使用语气标签，强度为近似提示';
   if (x.text.match(/[【\[]/)) {
     const missing = Array.from(
       x.text.matchAll(/[【\[]\s*([^：:\]】]+?)(?:[：:](\d+))?\s*[\]】]/g),
@@ -758,38 +782,47 @@ function stylePicker() {
   );
 }
 const color = (s) => palette[popular.indexOf(s)] || ['#6f577f', '#f3ebfa'];
-function effective(x) {
-  // The first spoken span may override the row's default settings.
-  let style = x.style,
-    strength = x.strength;
-  for (const m of x.text
-    .trim()
-    .match(/^(?:[【\[][^】\]]+[】\]]\s*)+/)?.[0]
-    .matchAll(/[【\[]([^】\]]+)[】\]]/g) || []) {
-    let [k, v] = m[1]
-      .replace('：', ':')
-      .split(':')
-      .map((s) => s.trim());
-    if (k === '默认') {
-      style = x.style;
-      strength = x.strength;
-    } else if (styles.includes(k)) {
-      style = k;
-      strength = v && /^\d{1,3}$/.test(v) ? Number(v) : x.strength;
-    } else if (k === '情感') {
-      style = '自定义';
-      strength = x.strength;
+// Only text that will be spoken contributes a label. A pause keeps the current emotion.
+function spokenEmotions(x) {
+  const base = { style: x.style, strength: x.strength };
+  let current = base;
+  const result = [];
+  const parts = x.text
+    .replaceAll('【', '[')
+    .replaceAll('】', ']')
+    .split(/(\[[^\[\]\r\n]*\])/);
+  parts.forEach((part, index) => {
+    if (index % 2 === 0) {
+      if (!/[\p{L}\p{N}_]/u.test(part)) return;
+      const last = result.at(-1);
+      if (last?.style !== current.style || last?.strength !== current.strength) result.push(current);
+      return;
     }
-  }
-  return { style, strength };
+    const token = part.slice(1, -1).replace('：', ':');
+    const sep = token.indexOf(':');
+    const key = (sep < 0 ? token : token.slice(0, sep)).trim();
+    const value = sep < 0 ? '' : token.slice(sep + 1).trim();
+    if (key === '默认' && sep < 0) current = base;
+    else if (key === '情感' && value) current = { style: '自定义', strength: base.strength };
+    else if (styles.includes(key) && (sep < 0 || (/^\d{1,3}$/.test(value) && +value <= 100)))
+      current = { style: key, strength: sep < 0 ? base.strength : +value };
+  });
+  return result.length ? result : [current];
+}
+function emotionSummary(x) {
+  return spokenEmotions(x)
+    .map((e) => e.style + ' ' + e.strength + '%')
+    .join(' → ');
 }
 function tag(x, i) {
-  const first = effective(x),
-    c = color(first.style),
-    has = /[【\[]/.test(x.text);
+  const has = /[【\[]/.test(x.text);
   if (baseVoice(x) && !has && x.style === '自然')
-    return `<button class="tag" style="--color:#197866;--wash:#e4f5ee" onclick="settings(${i})">原声<span hidden></span></button>`;
-  return `<button class="tag" style="--color:${c[0]};--wash:${c[1]}" onclick="editExpression(${i})" title="${has ? '查看或修改句内标签' : '更改情绪'}"><i></i>${first.style} <span>${esc(first.strength)}%</span>${has ? '*' : ''}</button>`;
+    return `<button class="tag" style="--color:#197866;--wash:#e4f5ee" onclick="settings(${i})">原声</button>`;
+  const badges = spokenEmotions(x).map((e) => {
+    const [ink, wash] = color(e.style);
+    return `<span class="emotionBadge" style="color:${ink};background:${wash}"><i></i>${esc(e.style)} ${esc(e.strength)}%</span>`;
+  });
+  return `<button class="tag emotionsInOrder" onclick="editExpression(${i})" title="${has ? '查看或修改句内标签' : '更改情绪'}">${badges.join('')}</button>`;
 }
 function field(x, i) {
   return `<textarea rows="1" aria-label="第${i + 1}句台词" placeholder="输入台词，或粘贴一段文字…" onfocus="select(${i})" oninput="typing(this,${i})" onblur="delete this.dataset.started" onkeydown="splitLine(event,${i})">${esc(x.text)}</textarea>`;
@@ -817,7 +850,7 @@ function draw() {
     b.classList.toggle('chosen', b.dataset.v === mode);
     b.setAttribute('aria-pressed', String(b.dataset.v === mode));
   });
-  let doc = `<div class="dochead between"><div class="flex"><b>${state.mode === 'mix' ? '多轨混音' : mode === 'B' ? '剧本' : '对白'}</b><small class="hide">点击文字直接编辑</small></div><div><button onclick="example()">示例</button><button onclick="paste()">${icon('paste', 15)}粘贴多句</button><button onclick="add(rows().length)">${icon('plus', 15)}加一句</button></div></div>`;
+  let doc = `<div class="dochead between"><div class="flex"><b>${state.mode === 'mix' ? '多轨混音' : mode === 'B' ? '剧本' : '对白'}</b><small class="hide">点击文字直接编辑</small></div><div><button id="clearScript" class="danger" title="清空全部台词" onclick="clearScript()">清空</button><button onclick="example()">示例</button><button onclick="paste()">${icon('paste', 15)}粘贴多句</button><button onclick="add(rows().length)">${icon('plus', 15)}加一句</button></div></div>`;
   $('#canvas').innerHTML =
     mode === 'A'
       ? `<article class="quick"><div class="between"><b>试一句</b><small id="singleCount"></small></div><div class="line sel" data-i="0">${field(cur(), 0)}</div><div id="inspector">${panel()}</div><details class="singleMore"><summary>标签和输出设置</summary>${tagbar()}<button onclick="settingsDialog()">输出格式与采样</button></details></article>`
@@ -937,7 +970,7 @@ function strength(t) {
   reset();
   cur().strength = +t.value;
   $$('.value').forEach((n) => (n.textContent = cur().strength + '%'));
-  if (mode !== 'A') $('.line.sel .tag span').textContent = effective(cur()).strength + '%';
+  if (mode !== 'A') $('.line.sel .tag').outerHTML = tag(cur(), state.sel);
   $$('[aria-label=情感强度]').forEach((n) => (n.value = t.value));
   paint();
   save();
@@ -1137,6 +1170,17 @@ function append(items) {
   draw();
   reveal();
 }
+function clearScript() {
+  if (!podcastPage || (rows().length === 1 && !cur().text)) return;
+  if (!confirm(`清空当前剧本的全部 ${rows().length} 句台词？\n已生成的音频和版本记录会保留。刷新前可撤销。`))
+    return;
+  mark();
+  state.list = [lineDefaults()];
+  state.sel = 0;
+  delete state.master;
+  draw();
+  note('台词已清空，可点「撤销」恢复');
+}
 function example() {
   append(
     ['等了这么久，结果终于出来了。', '[愤怒:100]你自己看看吧。'].map((text) => ({
@@ -1215,15 +1259,10 @@ function historyView() {
     let title = v
       ? v.doc.title +
         ' · ' +
-        (v.full
-          ? '全篇 ' + v.doc.list.length + ' 句'
-          : name(x.voice) + ' · ' + effective(x).style + ' ' + effective(x).strength + '%')
+        (v.full ? '全篇 ' + v.doc.list.length + ' 句' : name(x.voice) + ' · ' + emotionSummary(x))
       : '历史音频';
     const stamp = f
-      .replace(
-        /^Voice-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-.*\.(wav|mp3)$/,
-        '$1-$2-$3  $4:$5:$6 · $7',
-      )
+      .replace(/^Voice-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-.*\.(wav|mp3)$/, '$1-$2-$3  $4:$5:$6 · $7')
       .toUpperCase();
     el.innerHTML = `<b>${esc(title)}</b><p>${
       v
@@ -1478,7 +1517,7 @@ function displayProgress(items) {
   panel.hidden = !item;
   if (!item) return;
   const batch = status.msg.match(/^有声书 (\d+)\/(\d+)/);
-  const segment = status.msg.match(/正在合成(?: IndexTTS-2 |第 )(\d+)\s*\/\s*(\d+)/);
+  const segment = status.msg.match(/正在合成(?: Fish | IndexTTS-2 |第 )(\d+)\s*\/\s*(\d+)/);
   const current = batch ? Number(batch[1]) : Math.min(item.done + 1, item.total);
   const active = busy && current === item.done + 1;
   const finished = segment && active ? Number(segment[1]) - 1 : 0;
@@ -1702,34 +1741,31 @@ function renderBooksPage() {
   let narrator = { ...cur() };
   function sync() {
     narrator.voice = $('#nvoice').value;
-    if (!baseReady && indexReady) narrator.model = defaultModel(narrator.voice);
+    reconcileVoice(narrator);
     if (narrator.source && !sources().includes(narrator.source)) narrator.source = '';
-    if (!getVoice(narrator.voice)?.clone || !indexReady) narrator.model = 'qwen';
+
     $('#nmodel').innerHTML = modelOpts(narrator);
     $('#nsource').innerHTML = sourceOpts(narrator);
     $('#nsource').disabled = narrator.model !== 'index';
     $('#nsource').closest('label').hidden = narrator.model !== 'index';
-    for (const f of [$('#nstyle'), form.elements.nstrength])
-      f.closest('label').hidden = baseVoice(narrator);
+    for (const f of [$('#nstyle'), form.elements.nstrength]) f.closest('label').hidden = baseVoice(narrator);
     if (baseVoice(narrator)) {
       bookStyle = '自然';
       $('#nstyle').value = '自然';
       form.elements.nstrength.value = 100;
       delete form.dataset.strengthChosen;
     }
-    if (
-      narrator.model === 'index' &&
-      form.elements.nstrength.value === '100' &&
-      !form.dataset.strengthChosen
-    )
+    if (narrator.model === 'index' && form.elements.nstrength.value === '100' && !form.dataset.strengthChosen)
       form.elements.nstrength.value = 50;
 
     $('#bookVoiceInfo').textContent =
-      narrator.model === 'index'
-        ? 'IndexTTS-2 · 可独立控制情感，适合表演性朗读。'
-        : getVoice(narrator.voice)?.clone
-          ? 'Qwen3-TTS Base · 保留原声特征，适合长篇旁白。'
-          : 'Qwen3-TTS CustomVoice · 内置角色，按情绪指令朗读。';
+      narrator.model === 'fish'
+        ? 'Fish S2 Pro · 情绪通过语气标签近似，不使用外部情感录音。'
+        : narrator.model === 'index'
+          ? 'IndexTTS-2 · 可独立控制情感，适合表演性朗读。'
+          : getVoice(narrator.voice)?.clone
+            ? 'Qwen3-TTS Base · 保留原声特征，适合长篇旁白。'
+            : 'Qwen3-TTS CustomVoice · 内置角色，按情绪指令朗读。';
   }
   form.elements.nstrength.oninput = () => {
     form.dataset.strengthChosen = '1';
@@ -1944,8 +1980,7 @@ $('#save').onclick = () => {
   note('已导出人物、情绪和台词文本');
 };
 $('#logo').innerHTML = icon('sound', 24);
-for (let k of ['save', 'undo', 'redo', 'prev', 'next'])
-  $('#' + k).innerHTML = icon(k) + $('#' + k).innerHTML;
+for (let k of ['save', 'undo', 'redo', 'prev', 'next']) $('#' + k).innerHTML = icon(k) + $('#' + k).innerHTML;
 $('#versions').onclick = historyView;
 // Use native navigation even when the browser cannot focus the opening tab.
 const currentTab = $(shelfPage ? '#books' : singlePage ? '#singleTab' : '#editorTab');
@@ -2012,6 +2047,12 @@ const catalog = {
     '支持独立情感参考和强度。另需安装引擎及依赖，模型限非商业用途。',
     '4.69 GB',
   ],
+  fish: [
+    'Fish Audio S2 Pro',
+    '克隆与语气标签',
+    '适用于克隆人物。情绪按文字标签近似，商业用途需另行授权。',
+    '6.73 GB',
+  ],
   samples: ['人物试听', '生成 9 条试听', '仅在本机生成，完成后到人物管理试听。', '无需下载'],
 };
 let modelState = {},
@@ -2025,7 +2066,7 @@ function paintModels(s) {
   if (!$('#modelCards')) return;
   for (const [id, [title]] of Object.entries(catalog)) {
     const card = $('#card-' + id);
-    card.hidden = id === 'samples' && !modelState.custom;
+    card.hidden = id === 'samples' && (!modelState.custom || modelState.samples);
     const action = card.querySelector('button'),
       ready = modelState[id],
       running = active === id,
@@ -2091,6 +2132,21 @@ function showModels() {
     };
     $('#modelCards').append(card);
   }
+  api('/models')
+    .then(({ paths }) => {
+      for (const [id, info] of Object.entries(paths)) {
+        const card = $('#card-' + id);
+        if (!card) continue;
+        const btn = el('button');
+        btn.className = 'location';
+        btn.textContent = (info.size ? (info.size / 1024 ** 3).toFixed(2) + ' GiB · ' : '') + info.path;
+        btn.title = '在访达打开 ' + info.path;
+        btn.disabled = !info.size;
+        btn.onclick = () => api('/models/reveal', { model: id }).catch((e) => note(e.message));
+        card.append(btn);
+      }
+    })
+    .catch((e) => note(e.message));
   paintModels(status);
   poll();
 }
@@ -2107,6 +2163,7 @@ async function reconcileModels(s) {
   }
   if (!changed && !installing) return;
   installing = false;
+  indexReady = s.models.index;
   await loadVoices();
   if (shelfPage) {
     const select = $('#nvoice');
@@ -2114,7 +2171,7 @@ async function reconcileModels(s) {
   } else {
     for (const row of rows()) {
       if (!row.voice) row.voice = preferredVoice();
-      if (!baseReady && s.models.index) row.model = defaultModel(row.voice);
+      reconcileVoice(row);
     }
   }
   await reloadBank();
@@ -2122,13 +2179,9 @@ async function reconcileModels(s) {
   if (s.model && s.phase !== 'error' && !modal.open) note(s.msg);
 }
 async function boot() {
-  await Promise.all([loadVoices(), reloadBank()]);
-  lastModels = JSON.stringify({
-    base: baseReady,
-    custom: book.some((v) => !v.clone),
-    index: indexReady,
-    samples: book.some((v) => !v.clone) && book.filter((v) => !v.clone).every((v) => v.sample),
-  });
+  const [info] = await Promise.all([api('/models'), loadVoices(), reloadBank()]);
+  modelState = info.models;
+  lastModels = JSON.stringify(modelState);
   updateSetup();
   let saved;
   try {
@@ -2137,8 +2190,7 @@ async function boot() {
   state = saved?.state || fresh();
   for (const row of rows()) {
     if (!row.voice) row.voice = preferredVoice();
-    if ((!indexReady && row.model === 'index') || (!baseReady && indexReady))
-      row.model = defaultModel(row.voice);
+    reconcileVoice(row);
   }
   if (singlePage && !getVoice(cur().voice)) state.list[0] = { ...lineDefaults(), text: cur().text };
   if (shelfPage) {
@@ -2212,13 +2264,7 @@ async function publishBook(item) {
       const data = await api('/books/' + op, { id: item.id });
       if (op === 'reveal') return;
       find('#cloudPath').textContent =
-        'iCloud 云盘 / ' +
-        data.folder +
-        ' / ' +
-        data.name +
-        ' · ' +
-        (data.size / 1048576).toFixed(2) +
-        ' MB';
+        'iCloud 云盘 / ' + data.folder + ' / ' + data.name + ' · ' + (data.size / 1048576).toFixed(2) + ' MB';
       result.textContent =
         op === 'withdraw'
           ? '已移除本机同步目录副本，云端撤回以 iCloud 同步为准。'

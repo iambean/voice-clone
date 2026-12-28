@@ -15,6 +15,9 @@
 | 用授权录音克隆声音、朗读长文 | [Qwen3-TTS Base](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit) | 3.10 GB |
 | 没有参考录音，直接选内置人物 | [Qwen3-TTS CustomVoice](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16) | 4.52 GB |
 | 给克隆声线加入独立情绪录音 | [IndexTTS-2](https://huggingface.co/mlx-community/IndexTTS-2-fp16) | 4.69 GB，另需独立依赖 |
+| 克隆声线，尝试语气标签 | [Fish Audio S2 Pro 8bit](https://huggingface.co/mlx-community/fish-audio-s2-pro-8bit) | 6.73 GB |
+
+模型下拉框会列出四个模型。灰色选项会说明缺少安装还是人物类型不匹配。模型管理中可查看文件占用和路径，点路径可在访达打开。Fish 使用语气标签近似表达强度，效果随参考录音变化。请先阅读[模型许可](https://huggingface.co/fishaudio/s2-pro)。
 
 适用于 Apple Silicon Mac，使用 MLX、Metal 和 macOS sandbox-exec。首次启动优先复用已有工具，缺少时在项目内安装 uv、FFmpeg 与运行环境。若从其他位置移动项目导致环境失效，请重新解压并备份迁移自己的数据。模型清单固定版本和校验值，下载中断可点重试。安装与语音生成共用一个任务位。已有同名文件与预期版本冲突时不会覆盖。
 
@@ -29,10 +32,14 @@
 
 一般使用只需要双击 Start.command。开发者仍可通过 `./install.sh` 和 `./start.sh` 安装并启动，或用 `PORT=8767 ./start.sh --no-open` 指定端口且不打开网页。原有 `.venv/bin/python download_models.py base`、`custom`、`all`（两套 Qwen）和 `index` 入口继续提供。
 
-如果已有 `~/Models/Voice`，默认加载和安装到该共享目录，否则使用项目的 `models/`。也可以在下载和启动之前设置相同的 `export VOICE_MODELS="/你的模型根目录"`。手动下载时保持以下目录名和各仓库内部结构，包括 speech_tokenizer 子目录。
+从旧版本升级时，如果模型保存在项目的 models/ 或 ~/Models/Voice 中，可以将已有模型目录移到 ~/Models/TTS，或用 VOICE_MODELS 指向旧目录，无需重新下载。
+
+默认从共享目录 `~/Models/TTS` 加载和安装模型。也可以在下载和启动之前设置相同的 `export VOICE_MODELS="/你的模型根目录"`。手动下载时保持以下目录名和各仓库内部结构，包括 speech_tokenizer 子目录。
 
 ```text
-models/
+~/Models/TTS/
+├── Fish-S2-Pro-8bit/
+├── IndexTTS-2/
 ├── Qwen3-TTS-12Hz-1.7B-Base-8bit/
 └── Qwen3-TTS-12Hz-1.7B-CustomVoice-bf16/
 ```

@@ -35,6 +35,7 @@ def render(rows, tmp, temp, plans):
     book = library()
     work = []
     index_jobs = []
+    fish_jobs = []
     records = references.catalog()
     for n, (chunks, _) in enumerate(plans):
         row = rows[n]
@@ -42,7 +43,9 @@ def render(rows, tmp, temp, plans):
             continue
         for i, chunk in enumerate(chunks):
             file = str(tmp / f"{n}-{i}.wav")
-            if row.get("model") == "index":
+            if row.get("model") == "fish":
+                fish_jobs.append((row["voice"], chunk, file))
+            elif row.get("model") == "index":
                 index_jobs.append(
                     dict(
                         path=str(book[row["voice"]]["path"]),
@@ -58,6 +61,11 @@ def render(rows, tmp, temp, plans):
                 work.append((row["voice"], chunk, file, chunk.text))
     if index_jobs:
         render_index(index_jobs, temp)
+    if fish_jobs:
+        from fish_voice import render_fish
+
+        render_fish(fish_jobs, book, temp)
+        gc.collect()
     done = 0
     for builtin in (False, True):
         jobs = [x for x in work if (x[0] in BUILTINS) == builtin]
@@ -106,12 +114,12 @@ def render(rows, tmp, temp, plans):
 def adjust(x, r, chunk):
     speed, pitch, _ = (
         (1, 0, 1)
-        if r["voice"] in BUILTINS or r.get("model") == "index"
+        if r["voice"] in BUILTINS or r.get("model") in ("index", "fish")
         else chunk.effects()
     )
     rate = 2 ** ((pitch + r["pitch"]) / 12)
     tempo = speed * r["speed"] / rate
-    sr = 22050 if r.get("model") == "index" else SR
+    sr = {"fish": 44100, "index": 22050}.get(r.get("model"), SR)
     if sr == SR and rate == tempo == 1:
         return x
     filters = f"asetrate={round(sr * rate)},aresample={SR}"
@@ -145,8 +153,9 @@ def process(r, n, tmp, plan):
     for i, chunk in enumerate(chunks):
         x, sr = sf.read(tmp / f"{n}-{i}.wav", dtype="float32")
         index = r.get("model") == "index"
+        fish = r.get("model") == "fish"
         if (
-            sr != (22050 if index else SR)
+            sr != (44100 if fish else 22050 if index else SR)
             or len(x) < 300
             or not np.isfinite(x).all()
             or max(abs(x)) < 0.001
@@ -154,7 +163,16 @@ def process(r, n, tmp, plan):
             raise ValueError("生成结果无效，请调整台词后重试")
         if (
             len(x)
-            >= (11.1 if index else 12.35 if r["voice"] in BUILTINS else 10.2) * sr
+            >= (
+                12.1
+                if fish
+                else 11.1
+                if index
+                else 12.35
+                if r["voice"] in BUILTINS
+                else 10.2
+            )
+            * sr
         ):
             raise ValueError("单段超时，请增加换行后重试")
         if chunk.before:

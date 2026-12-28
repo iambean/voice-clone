@@ -123,7 +123,9 @@ def compile_line(row, builtin, pause):
                 if gap is None:
                     ratio = (
                         1
-                        if builtin or row.get("model") == "index" or not chunks
+                        if builtin
+                        or row.get("model") in ("index", "fish")
+                        or not chunks
                         else chunks[-1].effects()[2]
                     )
                     gap = round(pause * ratio) if chunks and (newline or j) else 0

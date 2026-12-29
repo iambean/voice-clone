@@ -252,9 +252,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/takes/"):
             key = path.removeprefix("/takes/")
             if re.fullmatch(clips.ID, key) and clips.valid(key):
-                return self.send(
-                    (clips.ROOT / (key + ".wav")).read_bytes(), "audio/wav"
-                )
+                return self.audio(clips.ROOT / (key + ".wav"))
             return self.send_error(404)
         if path == "/books":
             with shelf.guard:

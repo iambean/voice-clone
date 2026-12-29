@@ -141,3 +141,35 @@ class BookTests(unittest.TestCase):
             row.update(take="../../secret")
             clips.assign(cfg)
             self.assertFalse(row["_reuse"])
+
+    def test_take_range_and_privacy(self):
+        from http.server import ThreadingHTTPServer
+        from urllib.request import Request, urlopen
+        from urllib.error import HTTPError
+        import server
+
+        with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(
+            ("127.0.0.1", 0), server.Handler
+        ) as http:
+            host = f"127.0.0.1:{http.server_port}"
+            token = "a" * 32 + "-" + "b" * 16
+            body = b"RIFF" + bytes(range(128))
+            (Path(d) / (token + ".wav")).write_bytes(body)
+            (Path(d) / (token + ".caf")).touch()
+            url = f"http://{host}/takes/{token}"
+            threading.Thread(target=http.serve_forever, daemon=True).start()
+            try:
+                with patch.object(server, "host", host), patch.object(clips, "ROOT", Path(d)):
+                    with urlopen(Request(url, headers={"Range": "bytes=0-1"}), timeout=3) as r:
+                        self.assertEqual(r.status, 206)
+                        self.assertEqual(r.headers["Content-Range"], f"bytes 0-1/{len(body)}")
+                        self.assertEqual(r.headers["Cache-Control"], "no-store")
+                        self.assertEqual(r.read(), body[:2])
+                    with urlopen(url, timeout=3) as r:
+                        self.assertEqual(r.read(), body)
+                    for path, status in [(url, 416), (url + ".wav", 404)]:
+                        with self.assertRaises(HTTPError) as error:
+                            urlopen(Request(path, headers={"Range": "bytes=500-"}), timeout=3)
+                        self.assertEqual(error.exception.code, status)
+            finally:
+                http.shutdown()

@@ -234,19 +234,23 @@ function wholeReady() {
   return state.master && state.master.key === wholeKey();
 }
 function reset() {
+  playbackGeneration++;
+  pendingPreview = '';
   clearTimeout(playTimer);
   chain = false;
   playId = '';
   audio.pause();
   audio.removeAttribute('src');
   audio.load();
+  if (activeBlob) URL.revokeObjectURL(activeBlob);
+  activeBlob = '';
 }
 function playUI() {
   if (!state || shelfPage) return;
   const isWhole = playId === 'whole',
     i = state.sel,
     x = cur(),
-    live = playId && !audio.paused;
+    live = playId && (pendingPreview || !audio.paused);
   $('#playing').textContent = isWhole
     ? '全篇 · ' + state.title
     : (singlePage ? '' : num(i) + '　') +
@@ -258,6 +262,7 @@ function playUI() {
   kind.textContent =
     msg ||
     (isWhole ? '已生成播客' : ready(x) ? '当前句已生成' : x.take ? '设置已改，请重新生成' : '当前句待生成');
+  if (pendingPreview) kind.textContent = '正在加载试听…';
   kind.title = kind.textContent;
   const file = isWhole
     ? state.master?.file
@@ -338,25 +343,27 @@ function timeUI() {
   $('#clock').textContent = clock(t) + ' / ' + clock(duration);
   $$('.wave i').forEach((b, i) => b.classList.toggle('hit', duration && i / 120 < t / duration));
 }
-function waveform(url) {
+function waveform(url, blob) {
   let wave = $('#wave');
   wave.replaceChildren(...Array.from({ length: 120 }, () => document.createElement('i')));
   if (!url) return;
-  const token = playId;
-  fetch(url, { headers: { Range: 'bytes=0-19999999' } })
-    .then((r) => {
-      const total = Number((r.headers.get('content-range') || '').split('/')[1]);
-      if (total > 20000000) {
-        r.body.cancel();
-        throw Error('音频过长，跳过波形');
-      }
-      return r.arrayBuffer();
-    })
+  const token = playbackGeneration;
+  const bytes = blob
+    ? blob.arrayBuffer()
+    : fetch(url, { headers: { Range: 'bytes=0-19999999' } }).then((r) => {
+        const total = Number((r.headers.get('content-range') || '').split('/')[1]);
+        if (total > 20000000) {
+          r.body.cancel();
+          throw Error('音频过长，跳过波形');
+        }
+        return r.arrayBuffer();
+      });
+  bytes
     .then(async (data) => {
-      if (data.byteLength > 20e6 || playId !== token) return;
+      if (data.byteLength > 20e6 || playbackGeneration !== token) return;
       const ctx = new OfflineAudioContext(1, 1, 24000);
       const out = await ctx.decodeAudioData(data);
-      if (playId !== token) return;
+      if (playbackGeneration !== token) return;
       const a = out.getChannelData(0),
         n = Math.floor(a.length / 120);
       $$('.wave i').forEach((b, i) => {
@@ -367,14 +374,104 @@ function waveform(url) {
     })
     .catch(() => {});
 }
+// Immutable takes only. Never persist private audio or prefetch full exports.
+const previews = new Map();
+const maxPreviewBytes = 1024 * 1024;
+let activeBlob = '',
+  pendingPreview = '',
+  playbackGeneration = 0;
+
+function preview(url, background = false) {
+  if (previews.has(url)) {
+    const hit = previews.get(url);
+    previews.delete(url);
+    previews.set(url, hit);
+    return hit;
+  }
+  if (background && [...previews.values()].filter((e) => !e.blob).length >= 2) return;
+  const controller = new AbortController();
+  const entry = { controller };
+  previews.set(url, entry);
+  while (previews.size > 6) {
+    const victim = [...previews.keys()].find((k) => k !== pendingPreview);
+    previews.get(victim).controller.abort();
+    previews.delete(victim);
+  }
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  entry.promise = fetch(url, {
+    signal: controller.signal,
+    redirect: 'error',
+    cache: 'no-store',
+    priority: background ? 'low' : 'high',
+  })
+    .then(async (res) => {
+      const bytes = Number(res.headers.get('Content-Length'));
+      if (
+        !res.ok ||
+        !res.headers.get('Content-Type')?.startsWith('audio/') ||
+        !bytes ||
+        bytes > maxPreviewBytes
+      ) {
+        controller.abort();
+        return null;
+      }
+      const blob = await res.blob();
+      if (blob.size !== bytes) return null;
+      entry.blob = blob;
+      return blob;
+    })
+    .catch(() => null)
+    .finally(() => {
+      clearTimeout(timeout);
+      if (!entry.blob && previews.get(url) === entry) previews.delete(url);
+    });
+  return entry;
+}
+
+function warmLines(skipCurrent = false) {
+  if (shelfPage || document.hidden || navigator.connection?.saveData) return;
+  const list = rows();
+  const next = state.sel + 1 < list.length ? state.sel + 1 : state.sel - 1;
+  for (const i of skipCurrent ? [next] : [state.sel, next]) {
+    const row = list[i];
+    if (row && ready(row) && row.text.length <= 48) preview(takeURL(row.take), true);
+  }
+}
+
 function listen(url, id) {
+  const generation = ++playbackGeneration;
   playId = id;
-  audio.src = url;
-  waveform(url);
-  audio.play().catch((e) => {
-    if (e.name !== 'AbortError') note('音频不可用，请重新生成');
-  });
+  const start = (blob) => {
+    if (generation !== playbackGeneration) return;
+    pendingPreview = '';
+    if (activeBlob) URL.revokeObjectURL(activeBlob);
+    activeBlob = '';
+    audio.src = blob ? (activeBlob = URL.createObjectURL(blob)) : url;
+    audio.play().catch((e) => {
+      if (generation !== playbackGeneration || e.name === 'AbortError') return;
+      if (e.name === 'NotAllowedError') return note('音频已就绪，请点播放');
+      reset();
+      paint();
+      note('音频加载失败，请重试');
+    });
+    // Start playback first. The waveform reads the same bytes as the player.
+    if (blob) waveform(url, blob);
+    else {
+      waveform(null);
+      // Native streaming for large takes and exports gets the first request.
+      const drawWave = () => {
+        if (generation === playbackGeneration) waveform(url);
+      };
+      audio.addEventListener('playing', drawWave, { once: true });
+    }
+    playUI();
+  };
+  if (id === 'whole' || cur().text.length > 48) return start(null);
+  pendingPreview = url;
+  const entry = preview(url);
+  if (entry.blob) return start(entry.blob);
   playUI();
+  entry.promise.then(start);
 }
 function playLine(i, continuous = false) {
   if (state.sel !== i) select(i);
@@ -392,6 +489,11 @@ function playLine(i, continuous = false) {
 }
 function toggle() {
   clearTimeout(playTimer);
+  if (pendingPreview) {
+    reset();
+    paint();
+    return;
+  }
   if (!playId && !ready(cur())) return note('请先生成当前句，再试听');
   if (!playId) return playLine(state.sel);
   if (audio.paused) audio.play().catch(() => note('无法播放'));
@@ -416,6 +518,15 @@ function all() {
 }
 audio.onloadedmetadata = audio.ontimeupdate = timeUI;
 audio.onplay = audio.onpause = playUI;
+audio.onplaying = () => warmLines(playId !== 'whole');
+window.addEventListener('pagehide', () => {
+  for (const entry of previews.values()) entry.controller.abort();
+  previews.clear();
+  if (activeBlob || pendingPreview) {
+    reset();
+    paint();
+  }
+});
 audio.onended = () => {
   if (chain && state.sel + 1 < rows().length)
     playTimer = setTimeout(() => {
@@ -2289,6 +2400,7 @@ async function boot() {
   document.title = (singlePage ? '单句' : '播客') + ' · 声线工作台';
   document.body.classList.add(singlePage ? 'singlePage' : 'podcastPage');
   draw();
+  warmLines();
   poll();
 }
 boot().catch((e) => {
@@ -2381,6 +2493,10 @@ document.addEventListener(
   (e) => {
     if (e.target.tagName !== 'AUDIO') return;
     clearTimeout(playTimer);
+    if (pendingPreview && e.target !== audio) {
+      reset();
+      paint();
+    }
     for (const other of document.querySelectorAll('audio')) if (other !== e.target) other.pause();
   },
   true,

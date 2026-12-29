@@ -1,4 +1,6 @@
 'use strict';
+const prefs = JSON.parse(document.documentElement.dataset.studio || '{}');
+const storageNamespace = prefs.storageNamespace || 'communityStudio';
 const podcastPage = new URLSearchParams(location.search).get('view') === 'podcast';
 const shelfPage = new URLSearchParams(location.search).get('view') === 'books';
 const el = (t) => document.createElement(t);
@@ -86,9 +88,9 @@ let mode = 'B',
   cursor = null;
 const singlePage = !shelfPage && !podcastPage;
 const featuredIds = ['vivian', 'serena', 'uncle_fu'];
-const preferredVoice = () => (getVoice('vivian') ? 'vivian' : book[0]?.id || '');
+const preferredVoice = () => getVoice(prefs.defaultVoice)?.id || getVoice('vivian')?.id || book[0]?.id || '';
 const baseVoice = (x) => x.model === 'qwen' && getVoice(x.voice)?.clone;
-const key = singlePage ? 'communityStudio.single.1' : 'communityStudio.document.1',
+const key = storageNamespace + (singlePage ? '.single.1' : '.document.1'),
   clone = structuredClone,
   rows = () => state.list,
   cur = () => rows()[state.sel],
@@ -111,6 +113,7 @@ const sources = () => [...new Set(records.map((e) => e.source))];
 const fileURL = (f) => '/audio/' + encodeURIComponent(f),
   takeURL = (id) => '/takes/' + encodeURIComponent(id);
 function face(id) {
+  if (id === prefs.defaultVoice && getVoice(id)?.clone) return portrait('Serena');
   if (id === 'vivian' || id === 'serena') return portrait(name(id));
   return `<span class="portrait letter" style="background:${voiceTraits[id]?.[3] || '#e2e6ff'}">${esc(name(id).slice(0, 1))}</span>`;
 }
@@ -142,7 +145,7 @@ function lineDefaults() {
     id: crypto.randomUUID(),
     voice: preferredVoice(),
     model: defaultModel(preferredVoice()),
-    source: '',
+    source: sources().includes(prefs.defaultSource) ? prefs.defaultSource : '',
     style: '自然',
     strength: 100,
     text: '',
@@ -625,7 +628,7 @@ function showVoices(forBook = false, replaceAll = false) {
       `<div class="vName"><b>${esc(v.name)}</b><small>${esc(voiceInfo(v))}</small></div>
       <button class="audition" aria-label="试听 ${esc(v.name)}"></button><button class="choose">${selected === v.id ? '已选择' : '选择'}</button>`;
     let btn = row.querySelector('.audition');
-    if (!v.sample) {
+    if (v.sample === false) {
       btn.disabled = true;
       btn.title = '请在模型管理中生成试听';
     }
@@ -716,17 +719,25 @@ function showVoices(forBook = false, replaceAll = false) {
   };
 }
 function editVoice(v, forBook) {
+  const keep = prefs.archiveVoices || v.linked;
+  const deletion = keep
+    ? '删除只会从人物列表移除，保留本地录音与转写。'
+    : '删除会永久移除本地参考录音和转写。';
   show(
     '管理人物',
     `<label>人物名称<input type="text" id="renameVoice" maxlength="40" value="${esc(v.name)}"></label>
- <p>删除会永久移除本地参考录音和转写，已生成的音频保留。</p>
+ <p>${deletion}已生成的音频保留。</p>
  <div class="between"><button class="danger" id="removeVoice">删除人物</button><button class="border" id="returnList">返回</button><button class="primary" id="updateVoice">保存名称</button></div><p class="err" id="manageMsg"></p>`,
   );
   $('#returnList').onclick = () => showVoices(forBook);
   async function manage(action) {
     if (
       action === 'delete' &&
-      !confirm('永久删除本地录音与转写「' + v.name + '」？使用该人物的台词需重新选择声音。')
+      !confirm(
+        (keep ? '从人物库移除「' : '永久删除本地录音与转写「') +
+          v.name +
+          '」？使用该人物的台词需重新选择声音。',
+      )
     )
       return;
     try {
@@ -1331,7 +1342,10 @@ function historyView() {
         (v.full ? '全篇 ' + v.doc.list.length + ' 句' : name(x.voice) + ' · ' + emotionSummary(x))
       : '历史音频';
     const stamp = f
-      .replace(/^Voice-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-.*\.(wav|mp3)$/, '$1-$2-$3  $4:$5:$6 · $7')
+      .replace(
+        /^[a-zA-Z0-9_-]+-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})-.*\.(wav|mp3)$/,
+        '$1-$2-$3  $4:$5:$6 · $7',
+      )
       .toUpperCase();
     el.innerHTML = `<b>${esc(title)}</b><p>${
       v
@@ -1399,8 +1413,8 @@ function historyView() {
 async function loadVoices() {
   const data = await api('/voices');
   book = data.voices;
-  baseReady = data.base;
-  document.body.classList.toggle('noCloud', !data.icloud);
+  baseReady = data.base ?? baseReady;
+  document.body.classList.toggle('noCloud', data.icloud === false);
   styles = data.styles;
   $('#refStyle').replaceChildren(...styles.map((n) => new Option(n, n)));
 }
@@ -1789,7 +1803,7 @@ function renderBooksPage() {
  ${number('nstrength', '强度 / %', 100, 0, 100, 1)}<label>输出格式<select id="nfmt"><option value="mp3">MP3</option><option value="wav">WAV</option></select></label></div>
  <p id="bookVoiceInfo"></p><details class="bookGuide"><summary>文本格式与合成说明</summary><p>支持 UTF-8、GB18030 和带 BOM 的 UTF-16。方括号按正文处理。长文自动分批，合成时请保持 Mac 和服务运行。</p></details>
  <div id="novelPreview"></div>
- <label class="autoCloud"><input id="autoCloud" type="checkbox" autocomplete="off">
+ <label class="autoCloud"><input id="autoCloud" type="checkbox" ${prefs.autoPublishBooks ? 'checked' : ''} autocomplete="off">
  <span>生成完成后自动发布到 iCloud<small>仅本书生效 · 只同步成品音频到私人书架</small></span></label>
  <button class="primary wide" id="nstart">检查文本</button></form>
  <p role="status" id="bookMsg"></p></section>
@@ -1949,7 +1963,7 @@ function renderBooksPage() {
         const task = await api('/books/start', request);
         if (form.isConnected) {
           clearSelection();
-          form.querySelector('#autoCloud').checked = false;
+          form.querySelector('#autoCloud').checked = !!prefs.autoPublishBooks;
           file.value = '';
           msg.textContent = '已开始合成「' + task.name + '」，可关闭此窗口。';
         }
@@ -2250,6 +2264,7 @@ async function reconcileModels(s) {
 async function boot() {
   const [info] = await Promise.all([api('/models'), loadVoices(), reloadBank()]);
   modelState = info.models;
+  baseReady = info.models.base;
   lastModels = JSON.stringify(modelState);
   updateSetup();
   let saved;

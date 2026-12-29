@@ -3,11 +3,16 @@
 from pathlib import Path
 import hashlib, json, re, shutil, subprocess, tempfile, threading
 import books
+from studio_config import DATA, CODE
 
 CLOUD = Path.home() / "Library/Mobile Documents/com~apple~CloudDocs"
 FOLDER = "声线工作台 · 私人书架"
 OUTPUT = Path("outputs")
-HELPER = Path(__file__).resolve().with_name("cloud-status")
+HELPER = (
+    DATA / "cloud-status"
+    if (DATA / "cloud-status").is_file()
+    else CODE / "cloud-status"
+)
 guard = threading.Lock()
 
 

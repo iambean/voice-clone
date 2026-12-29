@@ -10,6 +10,11 @@ ALLOWED = set(
 server.py library.py synth.py voice.py ui.html test_studio.py studio.js studio.css
 books.py clips.py emotion.py references.py index_worker.py CloudStatus.swift shelf.py
 Install-IndexTTS-2.command install_index.py index_download.py index-assets.json requirements-index.txt test_install_index.py
+studio_config.py test_config.py
+Desktop/Install.command Desktop/Uninstall.command Desktop/manage.py
+Desktop/main.c Desktop/interpreter.c Desktop/health.h Desktop/icon.swift Desktop/label.swift
+Reader/Build.command Reader/Mac-Info.plist Reader/Reader-iOS.plist
+Reader/VoiceShelf.swift Reader/VoiceShelf.xcodeproj/project.pbxproj
 segment_retry.py test_segment_retry.py
 fish-assets.json fish_voice.py install_fish.py test_fish.py
 Start.command qwen-assets.json test_models.py generate_samples.py test_document.py test_index.py test_emotion.py test_shelf.py check_sources.py
@@ -40,6 +45,11 @@ def check(ref=None):
             text,
         ):
             raise SystemExit(f"Unexpected content in {name}")
+        if re.search(
+            r"(?i)(?:/Users[/][^/\s]+/|[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}|(?:eyJ[a-z0-9_+/-]{60,})|cloudflared\s+tunnel\s+run\s+--token\s+\S+|gh[pousr]_[a-z0-9]{25,})",
+            text,
+        ):
+            raise SystemExit(f"Review possible local identity or credential in {name}")
         count += 1
     print(f"{ref or 'index'}: {count} source files")
 

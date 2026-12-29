@@ -1,6 +1,7 @@
 from pathlib import Path
+from studio_config import CODE, DATA
 from segment_retry import generate_segment, checkpoints, valid
-import json, sys, subprocess, tempfile
+import json, sys, subprocess, tempfile, os
 from voice import gen, load
 import soundfile as sf
 import numpy as np
@@ -13,7 +14,7 @@ import references, clips
 
 def render_index(jobs, temp):
     # The caller is inside the network-denied sandbox; it propagates to this child.
-    cmd = [str(references.PYTHON), "-u", str(references.ROOT / "index_worker.py")]
+    cmd = [str(references.PYTHON), "-u", str(CODE / "index_worker.py")]
     error = "IndexTTS-2 合成失败，请检查参考录音或将长句分行后重试"
     with subprocess.Popen(
         cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
@@ -227,6 +228,7 @@ def take_audio(row, n, tmp, plan):
 
 
 def main():
+    os.chdir(DATA)
     c = json.load(sys.stdin)
     rows = c["lines"]
     with tempfile.TemporaryDirectory(dir="outputs") as tmp:

@@ -5,7 +5,8 @@ import json, re, secrets, tempfile
 from emotion import STYLES
 from models import MODELS
 
-ROOT = Path(__file__).resolve().parent
+from studio_config import DATA as ROOT
+
 BANK = ROOT / "emotion-library"
 RUNTIME = ROOT / ".index-runtime"
 

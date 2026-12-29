@@ -3,6 +3,7 @@
 from pathlib import Path
 import base64, json, re, secrets, shutil, subprocess, time
 from library import validate, SANDBOX, library
+from studio_config import LINKED
 from emotion import split
 
 ROOT = Path("outputs/.books")
@@ -158,7 +159,7 @@ def generation_settings(info):
         if source == "":
             source = "仅模型预设"
     elif model == "qwen" and voice:
-        clone = voice.startswith("v-")
+        clone = voice.startswith("v-") or voice in LINKED
         model = "Qwen3-TTS Base" if clone else "Qwen3-TTS CustomVoice"
         source = "声线自带" if clone else "模型指令"
     return dict(

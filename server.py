@@ -1,3 +1,4 @@
+from studio_config import CODE, DATA, SETTINGS, LINKED, PORT, page
 from models import BASE, CUSTOM, FISH, fish_ready, ready
 from library import BUILTINS, CHARACTERS
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,15 +11,16 @@ pause_book = threading.Event()
 import_lock = threading.Lock()
 from urllib.parse import urlsplit
 
-os.chdir(Path(__file__).resolve().parent)
-port = int(os.getenv("PORT", "8766"))
+os.chdir(DATA)
+port = PORT
 host = f"127.0.0.1:{port}"
 url = "http://" + host
 out = Path("outputs")
 out.mkdir(exist_ok=True, mode=0o700)
 lock = threading.Lock()
 state = {"phase": "ready", "msg": "准备就绪"}
-pat = r"Voice-\d{8}-\d{6}-[a-f0-9]{6}\.(wav|mp3)"
+prefix = re.escape(SETTINGS.get("legacyPrefix") or "Voice")
+pat = r"(?:Voice|" + prefix + r")-\d{8}-\d{6}-[a-f0-9]{6}\.(wav|mp3)"
 
 
 def progress(msg):
@@ -28,7 +30,7 @@ def progress(msg):
 
 def render(cfg, report):
     error = "生成失败，请检查终端提示，或将长句分行后重试"
-    cmd = SANDBOX + [sys.executable, "-u", "synth.py"]
+    cmd = SANDBOX + [sys.executable, "-u", str(CODE / "synth.py")]
     with subprocess.Popen(
         cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     ) as p:
@@ -108,7 +110,7 @@ def install_model(key):
         asset = None
         count = 0
         with subprocess.Popen(
-            [sys.executable, "-u", *command],
+            [sys.executable, "-u", str(CODE / command[0]), *command[1:]],
             stdout=subprocess.PIPE,
             text=True,
             env={**os.environ, "UV_HTTP_TIMEOUT": "180"},
@@ -243,10 +245,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/models":
             return self.send(dict(models=installation_state(), paths=model_locations()))
         if path == "/":
-            return self.send(Path("ui.html").read_bytes(), "text/html; charset=utf-8")
+            return self.send(page(), "text/html; charset=utf-8")
         if path in ("/studio.js", "/studio.css"):
             typ = "application/javascript" if path.endswith(".js") else "text/css"
-            return self.send(Path(path[1:]).read_bytes(), typ + "; charset=utf-8")
+            return self.send((CODE / path[1:]).read_bytes(), typ + "; charset=utf-8")
         if path.startswith("/takes/"):
             key = path.removeprefix("/takes/")
             if re.fullmatch(clips.ID, key) and clips.valid(key):
@@ -301,6 +303,7 @@ class Handler(BaseHTTPRequestHandler):
                             id=k,
                             name=v["name"],
                             clone=bool(v["path"]),
+                            linked=k in LINKED,
                             sample=bool(v["path"])
                             or (Path("voice-samples") / (k + ".wav")).is_file(),
                         )

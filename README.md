@@ -64,6 +64,42 @@
 
 - iCloud 云盘需启用系统同步，并使用 Swift 工具链编译状态检测工具。安装脚本会尝试编译，也可以执行 `swiftc CloudStatus.swift -o cloud-status`。公开版三个入口均默认关闭上传，只有本人明确选择时才将成品写入当前用户的 iCloud 云盘。请勿共享书架目录。
 
+### macOS 后台应用（可选）
+
+1. 先解压到长期保留的目录，按前文双击 `Start.command`，确认可用后在该终端按 Control+C 停止前台服务。
+2. 双击 `Desktop/Install.command`。需要 Xcode 命令行工具。它会在当前用户的应用程序目录构建「声线工作台」，并登记一个登录后自动启动的后台项。安装时遇到端口占用或同名应用会停止，不会覆盖。
+3. 在「系统设置 → 通用 → 登录项与扩展」中查看后台项。也可直接打开网页。默认只监听本机，不安装或开启公网隧道。
+4. 卸载或移动源码目录之前，等待合成任务完成并双击 `Desktop/Uninstall.command`。该操作保留模型、书架和音频。安装后不要删除或移动 Python 环境和源码。
+
+### VoiceShelf 私人书架（可选）
+
+- Mac 上双击 `Reader/Build.command`，用 Swift 编译生成 `Reader/VoiceShelf.app`。已有同名应用时请先自行移走旧版。
+- iPhone 或 iPad 上使用 Xcode 打开 `Reader/VoiceShelf.xcodeproj`，选择自己的签名团队和唯一的 Bundle Identifier，选择设备运行。支持 macOS 14、iOS 17、iPadOS 17 及更新版本。
+- 在工作台发布有声书到 iCloud 后，在播放器中选择 iCloud 云盘的「声线工作台 · 私人书架」文件夹。支持倍速、前后跳转 15 秒和续播。进度写入所选文件夹的「收听进度」子目录，换设备前请先暂停、等待 iCloud 同步，再在另一台设备点刷新。网页播放不写入播放器进度。
+
+## 本机个性化配置
+
+无需改源码。默认数据目录是解压后的项目目录。也可以提前创建一个独立目录，在启动前设置环境变量 `VOICE_STUDIO_HOME` 指向它。默认模型路径由 `VOICE_MODELS` 单独控制。新建数据目录不会自动复制已有数据。
+
+在数据目录内创建可选的 `studio.local.json`，以下为公开默认值的示例。无需个人设置时直接省略文件即可。
+
+```json
+{
+  "port": 8766,
+  "defaultVoice": "vivian",
+  "defaultSource": "",
+  "autoPublishBooks": false,
+  "archiveVoices": false,
+  "linkedVoices": {}
+}
+```
+
+- `defaultVoice` 使用人物 ID。`defaultSource` 为已导入的情感来源名称。找不到配置的人物或来源时会回退到可用设置。
+- `autoPublishBooks` 仅控制新书的默认勾选状态。单句和播客仍需逐次选择。开启前确认当前 Mac 使用的是你自己的 iCloud 账号。
+- `archiveVoices` 为 true 时，删除自定义人物会把录音移入本机隐藏目录。默认删除自定义人物时会移除其参考录音和转写。
+- 已有授权参考音频时可用 `"linkedVoices": {"narrator": {"name": "旁白", "folder": "narrator"}}`，对应数据目录下的 `narrator/ref.wav` 和 `narrator/ref.txt`。在网页移除挂载人物只隐藏记录，始终保留原文件。
+- 如需沿用已有安装的旧文件及草稿，可指定 `legacyPrefix` 和 `storageNamespace`。浏览器仍按访问地址隔离存储。修改配置后重启服务，后台版修改端口后需重新构建。不要把令牌、密码或密钥写入此配置。
+
 ## 本地数据与隐私
 
 - 自定义声线保存在 `profiles/`，情感素材保存在 `emotion-library/`，录音与任务在 `outputs/`，试听文件在 `voice-samples/`。请自行备份。单句与播客的草稿、版本记录保存在当前浏览器的站点存储中。不要让多人共用同一浏览器配置。

@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 
+from studio_config import CODE
 from index_download import download
 from references import ROOT, RUNTIME, PYTHON, INDEX_MODEL
 
@@ -169,7 +170,7 @@ def install():
                 "--python",
                 PYTHON,
                 "-r",
-                ROOT / "requirements-index.txt",
+                CODE / "requirements-index.txt",
             ],
             check=True,
         )

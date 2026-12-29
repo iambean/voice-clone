@@ -43,7 +43,9 @@ def generate():
 
 
 if __name__ == "__main__":
-    os.chdir(Path(__file__).resolve().parent)
+    from studio_config import DATA
+
+    os.chdir(DATA)
     os.umask(0o077)
     if not BUILTINS:
         raise SystemExit("请先下载 CustomVoice 模型")
